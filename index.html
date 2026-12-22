@@ -1,52 +1,27 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DeployZen</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-
-<header>
-  <h1>🚀 DeployZen</h1>
-  <p>Automated CI/CD Task Management</p>
-</header>
-
-<section class="cards">
-  <div class="card blue">
-    <h2>24</h2>
-    <span>Total Tasks</span>
-  </div>
-
-  <div class="card green">
-    <h2>18</h2>
-    <span>Completed</span>
-  </div>
-
-  <div class="card orange">
-    <h2>6</h2>
-    <span>Pending</span>
-  </div>
-</section>
-
-<section class="tasks">
-  <h3>Today's Tasks</h3>
-
-  <div class="task done">
-    ✅ Design CI/CD Pipeline
-  </div>
-
-  <div class="task pending">
-    ⏳ Deploy Docker Container
-  </div>
-
-  <div class="task pending">
-    ⏳ Configure AWS EC2
-  </div>
-
-  <button>Add New Task</button>
-</section>
-
-</body>
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DeployZen — Cloud Deployment & CI/CD Platform</title>
+    <meta
+      name="description"
+      content="Deploy, monitor, and scale modern cloud applications with real-time build logs, CI/CD pipelines, and instant rollbacks."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%236366f1'/%3E%3Cstop offset='100%25' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M9 21L16 9l7 12h-4.5L16 16.5 13.5 21H9z' fill='white'/%3E%3Ccircle cx='16' cy='21' r='2' fill='%23c4b5fd'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body class="bg-[#060a14] text-slate-100 antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
