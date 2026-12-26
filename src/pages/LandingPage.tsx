@@ -145,12 +145,17 @@ export function LandingPage() {
           </nav>
 
           <div className="hidden items-center gap-3 md:flex">
-            <Link to="/dashboard">
+            <Link to="/login">
               <Button variant="ghost" size="sm">
+                Sign In
+              </Button>
+            </Link>
+            <Link to="/dashboard">
+              <Button variant="secondary" size="sm">
                 View Dashboard
               </Button>
             </Link>
-            <Link to="/projects">
+            <Link to="/register">
               <Button variant="primary" size="sm" iconRight={<ArrowRight className="h-3.5 w-3.5" />}>
                 Get Started
               </Button>

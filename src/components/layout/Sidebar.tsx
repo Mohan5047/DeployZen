@@ -7,12 +7,14 @@ import {
   FolderKanban,
   KeyRound,
   LayoutDashboard,
+  LogOut,
   Rocket,
   Settings,
   Terminal,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { cn } from '../../utils/format';
 import { Logo } from '../ui/Logo';
 
@@ -45,9 +47,12 @@ function SidebarContent({
   isMobile?: boolean;
 }) {
   const { deployments, projects, settings } = useApp();
+  const { user, logout } = useAuth();
   const activeBuilds = deployments.filter((d) => d.status === 'building' || d.status === 'queued').length;
   const healthyCount = projects.filter((p) => p.status === 'healthy').length;
-  const initials = settings.profile.name
+  const displayName = user?.name || settings.profile.name;
+  const displayCompany = user?.company || settings.profile.company;
+  const initials = displayName
     .split(' ')
     .map((n) => n[0])
     .join('')
@@ -178,9 +183,20 @@ function SidebarContent({
           </div>
           {(!collapsed || isMobile) && (
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold text-slate-100">{settings.profile.name}</p>
-              <p className="truncate text-[11px] text-slate-500">{settings.profile.company}</p>
+              <p className="truncate text-xs font-semibold text-slate-100">{displayName}</p>
+              <p className="truncate text-[11px] text-slate-500">{displayCompany}</p>
             </div>
+          )}
+          {(!collapsed || isMobile) && (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+              title="Sign out"
+              aria-label="Sign out"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
 

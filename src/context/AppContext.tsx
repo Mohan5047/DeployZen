@@ -1,89 +1,255 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_SETTINGS, INITIAL_API_TOKENS } from '../data/mockData';
 import {
-  DEFAULT_SETTINGS,
-  INITIAL_ACTIVITY,
-  INITIAL_API_TOKENS,
-  INITIAL_DEPLOYMENTS,
-  INITIAL_ENV_VARS,
-  INITIAL_LOGS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_PROJECTS,
-} from '../data/mockData';
+  dashboardApi,
+  deploymentsApi,
+  envApi,
+  projectsApi,
+  type ApiActivity,
+  type ApiDashboardStats,
+  type ApiDeployment,
+  type ApiDeploymentStatus,
+  type ApiEnvScope,
+  type ApiEnvVariable,
+  type ApiProject,
+} from '../services/api';
+import { ApiError } from '../services/apiClient';
 import type {
   ActivityEvent,
   ApiToken,
   BuildLogLine,
-  BuildStage,
   Deployment,
+  DeploymentStageStep,
+  DeploymentStatus,
   EnvironmentType,
   EnvVariable,
   Framework,
   NotificationItem,
   Project,
+  ProjectStatus,
   UserSettings,
 } from '../types';
+import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 
-const STORAGE_KEY = 'deployzen_state_v1';
+const SETTINGS_STORAGE_KEY = 'deployzen_ui_settings_v2';
 
-interface PersistedState {
-  projects: Project[];
-  deployments: Deployment[];
-  logs: BuildLogLine[];
-  envVars: EnvVariable[];
-  activity: ActivityEvent[];
-  notifications: NotificationItem[];
-  apiTokens: ApiToken[];
-  settings: UserSettings;
+const KNOWN_FRAMEWORKS: Framework[] = [
+  'Next.js',
+  'React',
+  'Vite',
+  'Node.js',
+  'FastAPI',
+  'Go',
+  'Docker',
+  'Astro',
+];
+
+function asFramework(value: string): Framework {
+  return KNOWN_FRAMEWORKS.includes(value as Framework) ? (value as Framework) : 'Node.js';
 }
 
-function loadState(): PersistedState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) throw new Error('empty');
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    return {
-      projects: parsed.projects?.length ? parsed.projects : INITIAL_PROJECTS,
-      deployments: parsed.deployments?.length ? parsed.deployments : INITIAL_DEPLOYMENTS,
-      logs: parsed.logs?.length ? parsed.logs : INITIAL_LOGS,
-      envVars: parsed.envVars?.length ? parsed.envVars : INITIAL_ENV_VARS,
-      activity: parsed.activity?.length ? parsed.activity : INITIAL_ACTIVITY,
-      notifications: parsed.notifications ?? INITIAL_NOTIFICATIONS,
-      apiTokens: parsed.apiTokens ?? INITIAL_API_TOKENS,
-      settings: parsed.settings
-        ? {
-            profile: { ...DEFAULT_SETTINGS.profile, ...parsed.settings.profile },
-            appearance: { ...DEFAULT_SETTINGS.appearance, ...parsed.settings.appearance },
-            account: { ...DEFAULT_SETTINGS.account, ...parsed.settings.account },
-            notifications: { ...DEFAULT_SETTINGS.notifications, ...parsed.settings.notifications },
-          }
-        : DEFAULT_SETTINGS,
-    };
-  } catch {
-    return {
-      projects: INITIAL_PROJECTS,
-      deployments: INITIAL_DEPLOYMENTS,
-      logs: INITIAL_LOGS,
-      envVars: INITIAL_ENV_VARS,
-      activity: INITIAL_ACTIVITY,
-      notifications: INITIAL_NOTIFICATIONS,
-      apiTokens: INITIAL_API_TOKENS,
-      settings: DEFAULT_SETTINGS,
-    };
+function formatRelativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return 'recently';
+  const diffSec = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  if (diffSec < 45) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function mapDeploymentStatus(status: ApiDeploymentStatus): DeploymentStatus {
+  switch (status) {
+    case 'Success':
+      return 'ready';
+    case 'Failed':
+      return 'failed';
+    case 'Building':
+    case 'Deploying':
+      return 'building';
+    case 'Queued':
+    default:
+      return 'queued';
   }
 }
 
-function formatNowTime() {
-  const d = new Date();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  const ms = String(d.getMilliseconds()).padStart(3, '0');
-  return `${hh}:${mm}:${ss}.${ms}`;
+function mapStages(status: ApiDeploymentStatus, totalDuration: number): DeploymentStageStep[] {
+  const stepDur = totalDuration > 0 ? Math.max(1, Math.round(totalDuration / 6)) : 0;
+  if (status === 'Success') {
+    return (['Clone', 'Install', 'Build', 'Test', 'Containerize', 'Deploy'] as const).map((stage) => ({
+      stage,
+      status: 'completed',
+      durationSec: stepDur,
+    }));
+  }
+  if (status === 'Failed') {
+    return [
+      { stage: 'Clone', status: 'completed', durationSec: stepDur },
+      { stage: 'Install', status: 'completed', durationSec: stepDur },
+      { stage: 'Build', status: 'completed', durationSec: stepDur },
+      { stage: 'Test', status: 'failed', durationSec: stepDur },
+      { stage: 'Containerize', status: 'pending', durationSec: 0 },
+      { stage: 'Deploy', status: 'pending', durationSec: 0 },
+    ];
+  }
+  if (status === 'Deploying') {
+    return [
+      { stage: 'Clone', status: 'completed', durationSec: stepDur },
+      { stage: 'Install', status: 'completed', durationSec: stepDur },
+      { stage: 'Build', status: 'completed', durationSec: stepDur },
+      { stage: 'Test', status: 'completed', durationSec: stepDur },
+      { stage: 'Containerize', status: 'completed', durationSec: stepDur },
+      { stage: 'Deploy', status: 'running', durationSec: stepDur },
+    ];
+  }
+  if (status === 'Building') {
+    return [
+      { stage: 'Clone', status: 'completed', durationSec: stepDur },
+      { stage: 'Install', status: 'completed', durationSec: stepDur },
+      { stage: 'Build', status: 'running', durationSec: stepDur },
+      { stage: 'Test', status: 'pending', durationSec: 0 },
+      { stage: 'Containerize', status: 'pending', durationSec: 0 },
+      { stage: 'Deploy', status: 'pending', durationSec: 0 },
+    ];
+  }
+  return (['Clone', 'Install', 'Build', 'Test', 'Containerize', 'Deploy'] as const).map((stage) => ({
+    stage,
+    status: 'pending',
+    durationSec: 0,
+  }));
 }
 
-function randomHash() {
-  return Math.random().toString(16).slice(2, 9);
+function mapApiProject(p: ApiProject): Project {
+  const last = p.stats?.lastDeployment ?? null;
+  let status: ProjectStatus = 'healthy';
+  if (last?.status === 'Failed') status = 'degraded';
+  else if (last?.status === 'Building' || last?.status === 'Deploying' || last?.status === 'Queued') {
+    status = 'building';
+  }
+
+  return {
+    id: p.id,
+    name: p.name,
+    slug: p.slug,
+    description: p.description || '',
+    repo: p.repositoryUrl.replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/i, ''),
+    branch: p.branch,
+    framework: asFramework(p.framework),
+    status,
+    region: p.region,
+    url: last?.deploymentUrl || `https://${p.slug}.deployzen.app`,
+    lastDeployedAt: last ? formatRelativeTime(last.createdAt) : 'Not deployed yet',
+    lastCommitMessage: last?.commitMessage || 'Initial repository connection',
+    lastCommitHash: last?.commitHash?.slice(0, 7) || '—',
+    avgBuildDurationSec: p.stats?.avgBuildDuration ?? 0,
+    successRate: p.stats?.successRate ?? 100,
+    totalDeployments: p.stats?.totalDeployments ?? 0,
+    autoDeploy: p.autoDeploy,
+    buildCommand: p.buildCommand,
+    outputDir: p.outputDir,
+    nodeVersion: p.framework === 'FastAPI' ? 'Python 3.12' : p.framework === 'Go' ? 'Go 1.23' : '22.x',
+    monthlyRequests: '—',
+    uptimePercent: status === 'degraded' ? 98.9 : 99.98,
+    createdAt: p.createdAt.slice(0, 10),
+  };
+}
+
+function mapApiDeployment(d: ApiDeployment): Deployment {
+  const initials = (d.author || 'DZ')
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  return {
+    id: d.id,
+    projectId: d.projectId,
+    projectName: d.project?.name || 'Unknown Project',
+    projectSlug: d.project?.slug || 'project',
+    framework: asFramework(d.project?.framework || 'Node.js'),
+    environment: d.environment,
+    status: mapDeploymentStatus(d.status),
+    commitHash: d.commitHash.slice(0, 7),
+    commitMessage: d.commitMessage,
+    branch: d.branch,
+    author: d.author,
+    authorInitials: initials,
+    durationSec: d.buildDuration,
+    createdAt: formatRelativeTime(d.createdAt),
+    region: d.project?.region || 'us-east-1',
+    previewUrl: d.deploymentUrl || `https://${d.project?.slug || 'app'}.deployzen.app`,
+    trigger: (['Git Push', 'Manual', 'PR Preview', 'Rollback', 'API'].includes(d.trigger)
+      ? d.trigger
+      : 'Manual') as Deployment['trigger'],
+    stages: mapStages(d.status, d.buildDuration),
+    buildCacheHit: true,
+    errorSummary: d.errorSummary ?? undefined,
+  };
+}
+
+function mapApiLogs(d: ApiDeployment): BuildLogLine[] {
+  const entries = Array.isArray(d.logs) ? d.logs : [];
+  return entries.map((entry, idx) => ({
+    id: entry.id || `${d.id}-log-${idx}`,
+    deploymentId: d.id,
+    timestamp: entry.timestamp || '00:00:00.000',
+    stage: entry.stage || 'Build',
+    level: entry.level || 'info',
+    message: entry.message || '',
+  }));
+}
+
+function mapApiEnv(v: ApiEnvVariable): EnvVariable {
+  return {
+    id: v.id,
+    projectId: v.projectId,
+    key: v.key,
+    value: v.value,
+    environments: [v.environment],
+    isSensitive: v.isSensitive,
+    updatedAt: formatRelativeTime(v.updatedAt),
+    updatedBy: v.updatedBy || 'System',
+    note: v.note ?? undefined,
+  };
+}
+
+function mapApiActivity(a: ApiActivity): ActivityEvent {
+  let type: ActivityEvent['type'] = 'system';
+  if (a.action.includes('failed')) type = 'error';
+  else if (a.action.includes('deployment')) type = 'deploy';
+  else if (a.action.includes('env')) type = 'env';
+  else if (a.action.includes('project')) type = 'project';
+  else if (a.action.includes('rollback')) type = 'rollback';
+
+  return {
+    id: a.id,
+    title: a.action
+      .split('.')
+      .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+      .join(' '),
+    description: a.description,
+    timestamp: formatRelativeTime(a.createdAt),
+    type,
+    projectName: a.project?.name,
+  };
+}
+
+function loadUiSettings(): UserSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    return {
+      profile: { ...DEFAULT_SETTINGS.profile, ...parsed.profile },
+      appearance: { ...DEFAULT_SETTINGS.appearance, ...parsed.appearance },
+      account: { ...DEFAULT_SETTINGS.account, ...parsed.account },
+      notifications: { ...DEFAULT_SETTINGS.notifications, ...parsed.notifications },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
 }
 
 interface CreateProjectInput {
@@ -112,11 +278,30 @@ interface AppContextValue {
   logs: BuildLogLine[];
   envVars: EnvVariable[];
   activity: ActivityEvent[];
+  dashboardStats: ApiDashboardStats | null;
   notifications: NotificationItem[];
   apiTokens: ApiToken[];
   settings: UserSettings;
   unreadCount: number;
-  createProject: (input: CreateProjectInput) => Project;
+  isSyncing: boolean;
+  apiError: string | null;
+  refreshData: () => Promise<void>;
+  createProject: (input: CreateProjectInput) => Project | null;
+  createProjectAsync: (input: CreateProjectInput) => Promise<Project>;
+  updateProjectAsync: (
+    projectId: string,
+    patch: Partial<{
+      name: string;
+      description: string;
+      framework: Framework;
+      repositoryUrl: string;
+      branch: string;
+      region: string;
+      buildCommand: string;
+      outputDir: string;
+      autoDeploy: boolean;
+    }>
+  ) => Promise<void>;
   deleteProject: (projectId: string) => void;
   toggleProjectAutoDeploy: (projectId: string) => void;
   triggerDeployment: (input: TriggerDeployInput) => Deployment | null;
@@ -125,6 +310,7 @@ interface AppContextValue {
   addEnvVar: (input: Omit<EnvVariable, 'id' | 'updatedAt' | 'updatedBy'>) => void;
   updateEnvVar: (id: string, input: Partial<Omit<EnvVariable, 'id'>>) => void;
   deleteEnvVar: (id: string) => void;
+  revealEnvVar: (projectId: string, envId: string) => Promise<string | null>;
   bulkImportEnvVars: (projectId: string, environments: EnvironmentType[], rawText: string) => number;
   updateSettings: (updater: (prev: UserSettings) => UserSettings) => void;
   markNotificationRead: (id: string) => void;
@@ -138,438 +324,321 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState>(() => loadState());
+  const { user, isAuthenticated } = useAuth();
   const toast = useToast();
-  const timersRef = useRef<number[]>([]);
 
-  // Persist to localStorage
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [deployments, setDeployments] = useState<Deployment[]>([]);
+  const [logs, setLogs] = useState<BuildLogLine[]>([]);
+  const [envVars, setEnvVars] = useState<EnvVariable[]>([]);
+  const [activity, setActivity] = useState<ActivityEvent[]>([]);
+  const [dashboardStats, setDashboardStats] = useState<ApiDashboardStats | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [apiTokens, setApiTokens] = useState<ApiToken[]>(INITIAL_API_TOKENS);
+  const [settings, setSettings] = useState<UserSettings>(() => loadUiSettings());
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  // Sync settings profile with authenticated user
+  useEffect(() => {
+    if (!user) return;
+    setSettings((prev) => ({
+      ...prev,
+      profile: {
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        company: user.company,
+        username: user.username || prev.profile.username,
+        bio: user.bio || '',
+        timezone: user.timezone || prev.profile.timezone,
+      },
+    }));
+  }, [user]);
+
+  // Persist UI appearance/preferences locally
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
     } catch {
-      // ignore quota errors
+      // ignore quota
     }
-  }, [state]);
+  }, [settings]);
 
   // Apply appearance preferences to <html>
   useEffect(() => {
     const root = document.documentElement;
-    root.setAttribute('data-theme', state.settings.appearance.theme);
-    root.setAttribute('data-accent', state.settings.appearance.accent);
-    root.setAttribute('data-density', state.settings.appearance.density);
-    root.setAttribute('data-reduced-motion', String(state.settings.appearance.reducedMotion));
-  }, [state.settings.appearance]);
+    root.setAttribute('data-theme', settings.appearance.theme);
+    root.setAttribute('data-accent', settings.appearance.accent);
+    root.setAttribute('data-density', settings.appearance.density);
+    root.setAttribute('data-reduced-motion', String(settings.appearance.reducedMotion));
+  }, [settings.appearance]);
 
-  // Clean up simulated deploy timers on unmount
-  useEffect(() => {
-    return () => {
-      timersRef.current.forEach((id) => window.clearTimeout(id));
-    };
-  }, []);
+  const fetchAllData = useCallback(async (quiet = false) => {
+    if (!isAuthenticated) {
+      setProjects([]);
+      setDeployments([]);
+      setLogs([]);
+      setEnvVars([]);
+      setActivity([]);
+      setDashboardStats(null);
+      return;
+    }
 
-  const appendLog = useCallback(
-    (deploymentId: string, stage: BuildStage, level: BuildLogLine['level'], message: string) => {
-      const line: BuildLogLine = {
-        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        deploymentId,
-        timestamp: formatNowTime(),
-        stage,
-        level,
-        message,
-      };
-      setState((prev) => ({ ...prev, logs: [...prev.logs, line] }));
-    },
-    []
-  );
+    if (!quiet) setIsSyncing(true);
+    try {
+      const [projRes, depRes, statsRes, actRes] = await Promise.all([
+        projectsApi.list(),
+        deploymentsApi.list({ limit: 100 }),
+        dashboardApi.stats(14),
+        dashboardApi.activity(30),
+      ]);
 
-  const simulateBuildPipeline = useCallback(
-    (deploymentId: string, project: Project, commitHash: string, environment: EnvironmentType) => {
-      const steps: Array<{
-        delayMs: number;
-        stage: BuildStage;
-        duration: number;
-        logs: Array<[BuildLogLine['level'], string]>;
-        finalize?: boolean;
-      }> = [
-        {
-          delayMs: 800,
-          stage: 'Clone',
-          duration: 3,
-          logs: [
-            ['cmd', `$ git clone --depth=1 --branch ${project.branch} https://github.com/${project.repo}.git`],
-            ['info', `Checked out commit ${commitHash} from origin/${project.branch}`],
-            ['success', 'Repository cloned cleanly in 2.6s'],
-          ],
-        },
-        {
-          delayMs: 2400,
-          stage: 'Install',
-          duration: 9,
-          logs: [
-            ['info', `Restoring build cache for ${project.framework} (${project.region})... HIT`],
-            ['cmd', '$ npm ci --prefer-offline --no-audit'],
-            ['success', 'Dependencies synced in 8.8s (cache hit: 96.4%)'],
-          ],
-        },
-        {
-          delayMs: 4200,
-          stage: 'Build',
-          duration: 14,
-          logs: [
-            ['cmd', `$ ${project.buildCommand}`],
-            ['info', `Compiling ${project.framework} bundle for ${environment}...`],
-            ['success', `Output emitted to ${project.outputDir}/ (274 kB gzipped)`],
-          ],
-        },
-        {
-          delayMs: 6000,
-          stage: 'Test',
-          duration: 6,
-          logs: [
-            ['cmd', '$ npm run test:smoke'],
-            ['success', 'PASS 16/16 checks in 5.4s'],
-          ],
-        },
-        {
-          delayMs: 7400,
-          stage: 'Containerize',
-          duration: 5,
-          logs: [
-            ['cmd', `$ docker buildx build -t registry.deployzen.io/${project.slug}:${commitHash} .`],
-            ['success', 'Image pushed and signed with Cosign'],
-          ],
-        },
-        {
-          delayMs: 9000,
-          stage: 'Deploy',
-          duration: 4,
-          finalize: true,
-          logs: [
-            ['info', `Rolling out zero-downtime update to ${project.region}...`],
-            ['success', `Deployment ${deploymentId} is LIVE at ${project.url}`],
-          ],
-        },
-      ];
+      const mappedProjects = projRes.projects.map(mapApiProject);
+      const mappedDeps = depRes.deployments.map(mapApiDeployment);
+      const mappedLogs = depRes.deployments.flatMap(mapApiLogs);
+      const mappedActivity = actRes.activities.map(mapApiActivity);
 
-      steps.forEach((step, idx) => {
-        const t = window.setTimeout(() => {
-          // Stop if deployment was canceled
-          let wasCanceled = false;
-          setState((prev) => {
-            const target = prev.deployments.find((d) => d.id === deploymentId);
-            if (!target || target.status === 'canceled') {
-              wasCanceled = true;
-              return prev;
-            }
-            const nextStages = target.stages.map((s, sIdx) => {
-              if (sIdx < idx) return { ...s, status: 'completed' as const };
-              if (sIdx === idx) {
-                return {
-                  ...s,
-                  status: step.finalize ? ('completed' as const) : ('running' as const),
-                  durationSec: step.duration,
-                  startedAt: formatNowTime().slice(0, 8),
-                };
-              }
-              return s;
-            });
-            const totalDur = nextStages.reduce((sum, s) => sum + s.durationSec, 0);
-            const nextDeployments = prev.deployments.map((d) =>
-              d.id === deploymentId
-                ? {
-                    ...d,
-                    status: step.finalize ? ('ready' as const) : ('building' as const),
-                    durationSec: totalDur,
-                    bundleSizeKb: step.finalize ? 274 : d.bundleSizeKb,
-                    stages: nextStages,
-                  }
-                : d
-            );
-            const nextProjects = step.finalize
-              ? prev.projects.map((p) =>
-                  p.id === project.id
-                    ? {
-                        ...p,
-                        status: 'healthy' as const,
-                        lastDeployedAt: 'Just now',
-                        lastCommitHash: commitHash,
-                        totalDeployments: p.totalDeployments + 1,
-                      }
-                    : p
-                )
-              : prev.projects;
+      setProjects(mappedProjects);
+      setDeployments(mappedDeps);
+      setLogs(mappedLogs);
+      setDashboardStats(statsRes);
+      setActivity(mappedActivity);
+      setApiError(null);
 
-            const nextNotifications = step.finalize
-              ? [
-                  {
-                    id: `n-${Date.now()}`,
-                    title: `${environment === 'production' ? 'Production' : 'Preview'} live: ${project.name}`,
-                    message: `${deploymentId} (${commitHash}) finished in ${totalDur}s.`,
-                    time: 'Just now',
-                    read: false,
-                    kind: 'success' as const,
-                    link: `/deployments/${deploymentId}`,
-                  },
-                  ...prev.notifications,
-                ]
-              : prev.notifications;
-
-            const nextActivity = step.finalize
-              ? [
-                  {
-                    id: `act-${Date.now()}`,
-                    title: 'Deployment live',
-                    description: `${deploymentId} promoted to ${project.url} (${totalDur}s)`,
-                    timestamp: 'Just now',
-                    type: 'deploy' as const,
-                    projectName: project.name,
-                  },
-                  ...prev.activity,
-                ]
-              : prev.activity;
-
-            return {
-              ...prev,
-              deployments: nextDeployments,
-              projects: nextProjects,
-              notifications: nextNotifications,
-              activity: nextActivity,
-            };
-          });
-
-          if (!wasCanceled) {
-            step.logs.forEach(([level, msg]) => appendLog(deploymentId, step.stage, level, msg));
-            if (step.finalize) {
-              toast.success(`${project.name} deployed`, `${deploymentId} is now live in ${project.region}.`);
-            }
-          }
-        }, step.delayMs);
-        timersRef.current.push(t);
+      // Derive notifications from recent activity
+      setNotifications((prev) => {
+        const readSet = new Set(prev.filter((n) => n.read).map((n) => n.id));
+        return actRes.activities.slice(0, 8).map((a) => ({
+          id: a.id,
+          title: a.project?.name ? `${a.project.name}: ${a.action.split('.').pop()}` : a.action,
+          message: a.description,
+          time: formatRelativeTime(a.createdAt),
+          read: readSet.has(a.id),
+          kind: a.action.includes('failed')
+            ? 'error'
+            : a.action.includes('succeeded')
+              ? 'success'
+              : a.action.includes('env')
+                ? 'warning'
+                : 'info',
+          link: a.projectId ? `/projects/${a.projectId}` : '/dashboard',
+        }));
       });
-    },
-    [appendLog, toast]
-  );
 
-  const triggerDeployment = useCallback(
-    ({ projectId, environment = 'production', branch, commitMessage, trigger = 'Manual' }: TriggerDeployInput) => {
-      const project = state.projects.find((p) => p.id === projectId);
-      if (!project) return null;
-      const hash = randomHash();
-      const depId = `dep-${Math.floor(9483 + Math.random() * 500)}`;
-      const usedBranch = branch || project.branch;
-      const msg = commitMessage || `chore(deploy): trigger ${environment} build from ${usedBranch}`;
-      const initials = state.settings.profile.name
-        .split(' ')
-        .map((n) => n[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase();
+      // Load encrypted env var metadata per project
+      const envResults = await Promise.all(
+        projRes.projects.map((p) =>
+          envApi
+            .list(p.id)
+            .then((r) => r.variables.map(mapApiEnv))
+            .catch(() => [] as EnvVariable[])
+        )
+      );
+      setEnvVars(envResults.flat());
+    } catch (err) {
+      const message =
+        err instanceof ApiError ? err.message : 'Failed to load data from DeployZen API.';
+      setApiError(message);
+      if (!quiet && !(err instanceof ApiError && err.status === 401)) {
+        toast.error('API Error', message);
+      }
+    } finally {
+      if (!quiet) setIsSyncing(false);
+    }
+  }, [isAuthenticated, toast]);
 
-      const newDep: Deployment = {
-        id: depId,
-        projectId: project.id,
-        projectName: project.name,
-        projectSlug: project.slug,
-        framework: project.framework,
-        environment,
-        status: 'queued',
-        commitHash: hash,
-        commitMessage: msg,
-        branch: usedBranch,
-        author: state.settings.profile.name,
-        authorInitials: initials || 'DZ',
-        durationSec: 0,
-        createdAt: 'Just now',
-        region: project.region,
-        previewUrl:
-          environment === 'production'
-            ? project.url
-            : `https://${project.slug}-${hash}.deployzen.app`,
-        trigger,
-        buildCacheHit: true,
-        stages: [
-          { stage: 'Clone', status: 'pending', durationSec: 0 },
-          { stage: 'Install', status: 'pending', durationSec: 0 },
-          { stage: 'Build', status: 'pending', durationSec: 0 },
-          { stage: 'Test', status: 'pending', durationSec: 0 },
-          { stage: 'Containerize', status: 'pending', durationSec: 0 },
-          { stage: 'Deploy', status: 'pending', durationSec: 0 },
-        ],
-      };
+  useEffect(() => {
+    void fetchAllData(false);
+  }, [fetchAllData]);
 
-      setState((prev) => ({
-        ...prev,
-        deployments: [newDep, ...prev.deployments],
-        projects: prev.projects.map((p) =>
-          p.id === project.id ? { ...p, status: 'building' as const, lastDeployedAt: 'Just now' } : p
-        ),
-        activity: [
-          {
-            id: `act-${Date.now()}`,
-            title: `${trigger} build queued`,
-            description: `${depId} queued for ${project.name} (${environment})`,
-            timestamp: 'Just now',
-            type: 'deploy',
-            projectName: project.name,
-          },
-          ...prev.activity,
-        ],
-        logs: [
-          ...prev.logs,
-          {
-            id: `log-init-${Date.now()}`,
-            deploymentId: depId,
-            timestamp: formatNowTime(),
-            stage: 'Clone',
-            level: 'info',
-            message: `Runner assigned in ${project.region} (ubuntu-24.04-arm64 · 4 vCPU / 8 GB RAM)`,
-          },
-        ],
-      }));
+  // Poll while any deployment is actively running
+  useEffect(() => {
+    const hasActive = deployments.some((d) => d.status === 'building' || d.status === 'queued');
+    if (pollRef.current) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+    if (isAuthenticated && hasActive) {
+      pollRef.current = window.setInterval(() => {
+        void fetchAllData(true);
+      }, 2000);
+    }
+    return () => {
+      if (pollRef.current) {
+        window.clearInterval(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [deployments, isAuthenticated, fetchAllData]);
 
-      toast.info(`Deployment ${depId} queued`, `Building ${project.name} (${environment})...`);
-      simulateBuildPipeline(depId, project, hash, environment);
-      return newDep;
-    },
-    [state.projects, state.settings.profile.name, simulateBuildPipeline, toast]
-  );
-
-  const createProject = useCallback(
-    (input: CreateProjectInput): Project => {
-      const slug = input.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)/g, '');
-      const project: Project = {
-        id: `proj-${slug}-${Date.now().toString(36).slice(-4)}`,
+  const createProjectAsync = useCallback(
+    async (input: CreateProjectInput): Promise<Project> => {
+      const repoUrl = input.repo.trim() || `https://github.com/acme-cloud/${input.name.toLowerCase().replace(/\s+/g, '-')}`;
+      const { project: createdApi } = await projectsApi.create({
         name: input.name.trim(),
-        slug: slug || 'new-project',
-        description:
-          input.description.trim() ||
-          `Cloud-deployed ${input.framework} service managed with DeployZen CI/CD.`,
-        repo: input.repo.trim() || `acme-cloud/${slug || 'service'}`,
-        branch: input.branch.trim() || 'main',
+        description: input.description.trim(),
         framework: input.framework,
-        status: 'building',
+        repositoryUrl: repoUrl,
+        branch: input.branch.trim() || 'main',
         region: input.region,
-        url: `https://${slug || 'app'}.deployzen.app`,
-        lastDeployedAt: 'Just now',
-        lastCommitMessage: 'chore: initial repository import & pipeline setup',
-        lastCommitHash: randomHash(),
-        avgBuildDurationSec: 42,
-        successRate: 100,
-        totalDeployments: 1,
-        autoDeploy: input.autoDeploy,
         buildCommand: input.buildCommand.trim() || 'npm run build',
         outputDir: input.outputDir.trim() || 'dist',
-        nodeVersion: input.framework === 'FastAPI' ? 'Python 3.12' : input.framework === 'Go' ? 'Go 1.23' : '22.x',
-        monthlyRequests: '0',
-        uptimePercent: 100,
-        createdAt: new Date().toISOString().slice(0, 10),
-      };
+        autoDeploy: input.autoDeploy,
+      });
 
-      const depId = `dep-${Math.floor(9483 + Math.random() * 500)}`;
-      const initDep: Deployment = {
-        id: depId,
-        projectId: project.id,
-        projectName: project.name,
-        projectSlug: project.slug,
-        framework: project.framework,
-        environment: 'production',
-        status: 'queued',
-        commitHash: project.lastCommitHash,
-        commitMessage: project.lastCommitMessage,
-        branch: project.branch,
-        author: state.settings.profile.name,
-        authorInitials: state.settings.profile.name
-          .split(' ')
-          .map((n) => n[0])
-          .join('')
-          .slice(0, 2)
-          .toUpperCase(),
-        durationSec: 0,
-        createdAt: 'Just now',
-        region: project.region,
-        previewUrl: project.url,
-        trigger: 'Manual',
-        buildCacheHit: false,
-        stages: [
-          { stage: 'Clone', status: 'pending', durationSec: 0 },
-          { stage: 'Install', status: 'pending', durationSec: 0 },
-          { stage: 'Build', status: 'pending', durationSec: 0 },
-          { stage: 'Test', status: 'pending', durationSec: 0 },
-          { stage: 'Containerize', status: 'pending', durationSec: 0 },
-          { stage: 'Deploy', status: 'pending', durationSec: 0 },
-        ],
-      };
+      const mapped = mapApiProject(createdApi);
+      setProjects((prev) => [mapped, ...prev]);
+      toast.success(`Project "${mapped.name}" created`, 'Launching initial simulated deployment...');
 
-      setState((prev) => ({
-        ...prev,
-        projects: [project, ...prev.projects],
-        deployments: [initDep, ...prev.deployments],
-        activity: [
-          {
-            id: `act-${Date.now()}`,
-            title: 'Project created',
-            description: `${project.name} connected to ${project.repo}`,
-            timestamp: 'Just now',
-            type: 'project',
-            projectName: project.name,
-          },
-          ...prev.activity,
-        ],
-      }));
+      // Automatically trigger initial deployment record
+      try {
+        await deploymentsApi.create({
+          projectId: createdApi.id,
+          environment: 'production',
+          branch: createdApi.branch,
+          commitMessage: 'chore: initial repository import & pipeline setup',
+          trigger: 'Manual',
+        });
+      } catch {
+        // non-fatal
+      }
 
-      toast.success(`Project "${project.name}" created`, `Initial deployment ${depId} started.`);
-      simulateBuildPipeline(depId, project, project.lastCommitHash, 'production');
-      return project;
+      void fetchAllData(true);
+      return mapped;
     },
-    [simulateBuildPipeline, state.settings.profile.name, toast]
+    [fetchAllData, toast]
+  );
+
+  // Sync wrapper preserved for existing modal signature
+  const createProject = useCallback(
+    (input: CreateProjectInput): Project | null => {
+      void createProjectAsync(input).catch((err) => {
+        toast.error(
+          'Failed to create project',
+          err instanceof ApiError ? err.message : 'Unexpected error'
+        );
+      });
+      return null;
+    },
+    [createProjectAsync, toast]
+  );
+
+  const updateProjectAsync = useCallback(
+    async (
+      projectId: string,
+      patch: Partial<{
+        name: string;
+        description: string;
+        framework: Framework;
+        repositoryUrl: string;
+        branch: string;
+        region: string;
+        buildCommand: string;
+        outputDir: string;
+        autoDeploy: boolean;
+      }>
+    ) => {
+      const { project: updated } = await projectsApi.update(projectId, patch);
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? mapApiProject(updated) : p)));
+      toast.success('Project updated', `Saved changes to "${updated.name}".`);
+      void fetchAllData(true);
+    },
+    [fetchAllData, toast]
   );
 
   const deleteProject = useCallback(
     (projectId: string) => {
-      const target = state.projects.find((p) => p.id === projectId);
-      setState((prev) => ({
-        ...prev,
-        projects: prev.projects.filter((p) => p.id !== projectId),
-        deployments: prev.deployments.filter((d) => d.projectId !== projectId),
-        envVars: prev.envVars.filter((e) => e.projectId !== projectId),
-      }));
-      if (target) toast.success('Project deleted', `${target.name} has been removed.`);
+      const target = projects.find((p) => p.id === projectId);
+      void projectsApi
+        .remove(projectId)
+        .then(() => {
+          setProjects((prev) => prev.filter((p) => p.id !== projectId));
+          setDeployments((prev) => prev.filter((d) => d.projectId !== projectId));
+          setEnvVars((prev) => prev.filter((e) => e.projectId !== projectId));
+          if (target) toast.success('Project deleted', `${target.name} removed from PostgreSQL.`);
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error('Delete failed', err instanceof ApiError ? err.message : 'Unable to delete project');
+        });
     },
-    [state.projects, toast]
+    [projects, fetchAllData, toast]
   );
 
   const toggleProjectAutoDeploy = useCallback(
     (projectId: string) => {
-      setState((prev) => ({
-        ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === projectId ? { ...p, autoDeploy: !p.autoDeploy } : p
-        ),
-      }));
+      const current = projects.find((p) => p.id === projectId);
+      if (!current) return;
+      void projectsApi
+        .update(projectId, { autoDeploy: !current.autoDeploy })
+        .then(({ project }) => {
+          setProjects((prev) => prev.map((p) => (p.id === projectId ? mapApiProject(project) : p)));
+          toast.info(`Auto-deploy ${project.autoDeploy ? 'enabled' : 'disabled'}`);
+        })
+        .catch((err) => {
+          toast.error('Update failed', err instanceof ApiError ? err.message : 'Could not update project');
+        });
     },
-    []
+    [projects, toast]
+  );
+
+  const triggerDeployment = useCallback(
+    (input: TriggerDeployInput): Deployment | null => {
+      const targetProj = projects.find((p) => p.id === input.projectId);
+      const envScope: ApiEnvScope = input.environment || 'production';
+
+      void deploymentsApi
+        .create({
+          projectId: input.projectId,
+          environment: envScope,
+          branch: input.branch || targetProj?.branch,
+          commitMessage: input.commitMessage,
+          trigger: input.trigger || 'Manual',
+        })
+        .then(({ deployment }) => {
+          const mapped = mapApiDeployment(deployment);
+          setDeployments((prev) => [mapped, ...prev]);
+          setLogs((prev) => [...prev, ...mapApiLogs(deployment)]);
+          toast.info(
+            `Deployment queued`,
+            `Simulated build started for ${targetProj?.name || 'project'} (${envScope}).`
+          );
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error(
+            'Deployment failed to queue',
+            err instanceof ApiError ? err.message : 'Unexpected error'
+          );
+        });
+      return null;
+    },
+    [projects, fetchAllData, toast]
   );
 
   const cancelDeployment = useCallback(
     (deploymentId: string) => {
-      setState((prev) => ({
-        ...prev,
-        deployments: prev.deployments.map((d) =>
-          d.id === deploymentId ? { ...d, status: 'canceled' as const } : d
-        ),
-      }));
-      appendLog(deploymentId, 'Build', 'warn', 'Deployment canceled manually by user.');
-      toast.warning(`Deployment ${deploymentId} canceled`, 'The running pipeline has been halted.');
+      void deploymentsApi
+        .updateStatus(deploymentId, {
+          status: 'Failed',
+          errorSummary: 'Deployment canceled manually by user.',
+        })
+        .then(() => {
+          toast.warning('Deployment halted', 'Marked as failed/canceled.');
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error('Action failed', err instanceof ApiError ? err.message : 'Unable to cancel deployment');
+        });
     },
-    [appendLog, toast]
+    [fetchAllData, toast]
   );
 
   const rollbackDeployment = useCallback(
     (deploymentId: string) => {
-      const target = state.deployments.find((d) => d.id === deploymentId);
+      const target = deployments.find((d) => d.id === deploymentId);
       if (!target) return;
       triggerDeployment({
         projectId: target.projectId,
@@ -579,129 +648,163 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         trigger: 'Rollback',
       });
     },
-    [state.deployments, triggerDeployment]
+    [deployments, triggerDeployment]
   );
 
   const addEnvVar = useCallback(
     (input: Omit<EnvVariable, 'id' | 'updatedAt' | 'updatedBy'>) => {
-      const item: EnvVariable = {
-        ...input,
-        id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        updatedAt: 'Just now',
-        updatedBy: state.settings.profile.name,
-      };
-      setState((prev) => ({
-        ...prev,
-        envVars: [item, ...prev.envVars],
-        activity: [
-          {
-            id: `act-${Date.now()}`,
-            title: 'Environment variable added',
-            description: `${item.key} added to ${item.environments.join(', ')}`,
-            timestamp: 'Just now',
-            type: 'env',
-          },
-          ...prev.activity,
-        ],
-      }));
-      toast.success(`Added ${item.key}`, `Scoped to ${item.environments.join(', ')}.`);
+      const targetProjectId = input.projectId === 'all' ? projects[0]?.id : input.projectId;
+      if (!targetProjectId) {
+        toast.error('Create a project first', 'Environment variables are scoped to a project.');
+        return;
+      }
+
+      const envs = input.environments.length > 0 ? input.environments : (['production'] as EnvironmentType[]);
+      void Promise.all(
+        envs.map((env) =>
+          envApi.create(targetProjectId, {
+            key: input.key,
+            value: input.value,
+            environment: env,
+            isSensitive: input.isSensitive,
+            note: input.note ?? null,
+          })
+        )
+      )
+        .then((results) => {
+          setEnvVars((prev) => [...results.map((r) => mapApiEnv(r.variable)), ...prev]);
+          toast.success(`Added ${input.key}`, `Encrypted & saved for ${envs.join(', ')}.`);
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error('Failed to add variable', err instanceof ApiError ? err.message : 'Unexpected error');
+        });
     },
-    [state.settings.profile.name, toast]
+    [projects, fetchAllData, toast]
   );
 
   const updateEnvVar = useCallback(
     (id: string, input: Partial<Omit<EnvVariable, 'id'>>) => {
-      setState((prev) => ({
-        ...prev,
-        envVars: prev.envVars.map((item) =>
-          item.id === id
-            ? { ...item, ...input, updatedAt: 'Just now', updatedBy: prev.settings.profile.name }
-            : item
-        ),
-      }));
-      toast.success('Environment variable updated');
+      const existing = envVars.find((v) => v.id === id);
+      if (!existing) return;
+      void envApi
+        .update(existing.projectId, id, {
+          key: input.key,
+          value: input.value,
+          environment: input.environments?.[0],
+          isSensitive: input.isSensitive,
+          note: input.note ?? null,
+        })
+        .then(({ variable }) => {
+          setEnvVars((prev) => prev.map((v) => (v.id === id ? mapApiEnv(variable) : v)));
+          toast.success('Environment variable updated');
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error('Update failed', err instanceof ApiError ? err.message : 'Unexpected error');
+        });
     },
-    [toast]
+    [envVars, fetchAllData, toast]
   );
 
   const deleteEnvVar = useCallback(
     (id: string) => {
-      const target = state.envVars.find((e) => e.id === id);
-      setState((prev) => ({
-        ...prev,
-        envVars: prev.envVars.filter((e) => e.id !== id),
-      }));
-      if (target) toast.success(`Deleted ${target.key}`, 'Redeploy affected services to apply.');
+      const existing = envVars.find((v) => v.id === id);
+      if (!existing) return;
+      void envApi
+        .remove(existing.projectId, id)
+        .then(() => {
+          setEnvVars((prev) => prev.filter((v) => v.id !== id));
+          toast.success(`Deleted ${existing.key}`, 'Redeploy affected services to apply.');
+          void fetchAllData(true);
+        })
+        .catch((err) => {
+          toast.error('Delete failed', err instanceof ApiError ? err.message : 'Unexpected error');
+        });
     },
-    [state.envVars, toast]
+    [envVars, fetchAllData, toast]
+  );
+
+  const revealEnvVar = useCallback(
+    async (projectId: string, envId: string): Promise<string | null> => {
+      try {
+        const res = await envApi.reveal(projectId, envId);
+        return res.value;
+      } catch (err) {
+        toast.error('Unable to decrypt secret', err instanceof ApiError ? err.message : 'Unexpected error');
+        return null;
+      }
+    },
+    [toast]
   );
 
   const bulkImportEnvVars = useCallback(
     (projectId: string, environments: EnvironmentType[], rawText: string) => {
+      const targetProjectId = projectId === 'all' ? projects[0]?.id : projectId;
+      if (!targetProjectId) {
+        toast.error('Select a project', 'Create a project before importing .env variables.');
+        return 0;
+      }
       const lines = rawText
         .split('\n')
         .map((l) => l.trim())
         .filter((l) => l && !l.startsWith('#') && l.includes('='));
-      const created: EnvVariable[] = lines.map((line, i) => {
+
+      if (lines.length === 0) return 0;
+
+      const ops: Array<Promise<unknown>> = [];
+      for (const line of lines) {
         const eqIdx = line.indexOf('=');
         const key = line.slice(0, eqIdx).trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
         const value = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
-        const looksSensitive = /SECRET|KEY|TOKEN|PASSWORD|DATABASE_URL|DSN/i.test(key);
-        return {
-          id: `env-bulk-${Date.now()}-${i}`,
-          projectId,
-          key,
-          value,
-          environments,
-          isSensitive: looksSensitive,
-          updatedAt: 'Just now',
-          updatedBy: state.settings.profile.name,
-        };
-      });
-      if (created.length > 0) {
-        setState((prev) => ({ ...prev, envVars: [...created, ...prev.envVars] }));
-        toast.success(`Imported ${created.length} variables`, `Applied to ${environments.join(', ')}.`);
+        if (!key || !value) continue;
+        const isSensitive = /SECRET|KEY|TOKEN|PASSWORD|DATABASE_URL|DSN/i.test(key);
+        for (const env of environments) {
+          ops.push(
+            envApi.create(targetProjectId, { key, value, environment: env, isSensitive }).catch(() => null)
+          );
+        }
       }
-      return created.length;
+
+      void Promise.all(ops).then(() => {
+        toast.success(`Imported ${lines.length} variable(s)`, `Encrypted for ${environments.join(', ')}.`);
+        void fetchAllData(true);
+      });
+
+      return lines.length;
     },
-    [state.settings.profile.name, toast]
+    [projects, fetchAllData, toast]
   );
 
   const updateSettings = useCallback((updater: (prev: UserSettings) => UserSettings) => {
-    setState((prev) => ({ ...prev, settings: updater(prev.settings) }));
+    setSettings((prev) => updater(prev));
   }, []);
 
   const markNotificationRead = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
-    }));
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
   }, []);
 
   const markAllNotificationsRead = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-    }));
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     toast.info('All notifications marked as read');
   }, [toast]);
 
   const clearNotifications = useCallback(() => {
-    setState((prev) => ({ ...prev, notifications: [] }));
+    setNotifications([]);
   }, []);
 
   const createApiToken = useCallback(
     (name: string, scope: ApiToken['scope']) => {
-      const secret = `dz_live_${randomHash()}${randomHash()}${randomHash()}`;
+      const secret = `dz_live_${Math.random().toString(16).slice(2, 10)}${Math.random().toString(16).slice(2, 10)}`;
       const token: ApiToken = {
         id: `tok-${Date.now()}`,
         name: name.trim(),
         prefix: `${secret.slice(0, 12)}••••••${secret.slice(-4)}`,
         scope,
-        createdAt: 'Dec 22, 2026',
+        createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
         lastUsed: 'Never',
       };
-      setState((prev) => ({ ...prev, apiTokens: [token, ...prev.apiTokens] }));
+      setApiTokens((prev) => [token, ...prev]);
       toast.success('API token created', 'Copy it now — it will not be shown again.');
       return secret;
     },
@@ -710,45 +813,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const revokeApiToken = useCallback(
     (id: string) => {
-      setState((prev) => ({ ...prev, apiTokens: prev.apiTokens.filter((t) => t.id !== id) }));
-      toast.warning('API token revoked', 'Requests using this token will now fail.');
+      setApiTokens((prev) => prev.filter((t) => t.id !== id));
+      toast.warning('API token revoked');
     },
     [toast]
   );
 
   const resetDemoData = useCallback(() => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-    localStorage.removeItem(STORAGE_KEY);
-    setState({
-      projects: INITIAL_PROJECTS,
-      deployments: INITIAL_DEPLOYMENTS,
-      logs: INITIAL_LOGS,
-      envVars: INITIAL_ENV_VARS,
-      activity: INITIAL_ACTIVITY,
-      notifications: INITIAL_NOTIFICATIONS,
-      apiTokens: INITIAL_API_TOKENS,
-      settings: DEFAULT_SETTINGS,
-    });
-    toast.success('Demo data restored', 'Workspace reset to default DeployZen sample state.');
-  }, [toast]);
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    setSettings(DEFAULT_SETTINGS);
+    void fetchAllData(false);
+    toast.success('Preferences reset', 'Reloaded latest workspace state from the API.');
+  }, [fetchAllData, toast]);
 
   const unreadCount = useMemo(
-    () => state.notifications.filter((n) => !n.read).length,
-    [state.notifications]
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
   );
 
   const value: AppContextValue = {
-    projects: state.projects,
-    deployments: state.deployments,
-    logs: state.logs,
-    envVars: state.envVars,
-    activity: state.activity,
-    notifications: state.notifications,
-    apiTokens: state.apiTokens,
-    settings: state.settings,
+    projects,
+    deployments,
+    logs,
+    envVars,
+    activity,
+    dashboardStats,
+    notifications,
+    apiTokens,
+    settings,
     unreadCount,
+    isSyncing,
+    apiError,
+    refreshData: () => fetchAllData(false),
     createProject,
+    createProjectAsync,
+    updateProjectAsync,
     deleteProject,
     toggleProjectAutoDeploy,
     triggerDeployment,
@@ -757,6 +856,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     addEnvVar,
     updateEnvVar,
     deleteEnvVar,
+    revealEnvVar,
     bulkImportEnvVars,
     updateSettings,
     markNotificationRead,

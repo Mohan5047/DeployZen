@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { REGIONS } from '../data/mockData';
 import type { AccentPreset, ApiToken, DensityPreset, ThemePreset } from '../types';
@@ -48,6 +49,7 @@ const THEME_PRESETS: Array<{ id: ThemePreset; label: string; desc: string; bg: s
 export function SettingsPage() {
   const { settings, updateSettings, apiTokens, createApiToken, revokeApiToken, resetDemoData } =
     useApp();
+  const { updateProfile } = useAuth();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<TabKey>('profile');
 
@@ -68,10 +70,34 @@ export function SettingsPage() {
     .slice(0, 2)
     .toUpperCase();
 
-  const saveProfile = (e: React.FormEvent) => {
+  const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings((prev) => ({ ...prev, profile: profileDraft }));
-    toast.success('Profile updated', 'Your changes have been saved.');
+    try {
+      const updated = await updateProfile({
+        name: profileDraft.name,
+        role: profileDraft.role,
+        company: profileDraft.company,
+        username: profileDraft.username || null,
+        bio: profileDraft.bio || null,
+        timezone: profileDraft.timezone,
+      });
+      updateSettings((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          name: updated.name,
+          email: updated.email,
+          role: updated.role,
+          company: updated.company,
+          username: updated.username || prev.profile.username,
+          bio: updated.bio || '',
+          timezone: updated.timezone,
+        },
+      }));
+      toast.success('Profile updated', 'Saved to your DeployZen PostgreSQL account.');
+    } catch (err) {
+      toast.error('Failed to update profile', err instanceof Error ? err.message : 'Unexpected error');
+    }
   };
 
   const handleCreateToken = () => {

@@ -25,7 +25,7 @@ import { maskSecret } from '../utils/format';
 const ALL_ENVS: EnvironmentType[] = ['production', 'preview', 'development'];
 
 export function EnvVarsPage() {
-  const { projects, envVars, addEnvVar, updateEnvVar, deleteEnvVar, bulkImportEnvVars } = useApp();
+  const { projects, envVars, addEnvVar, updateEnvVar, deleteEnvVar, revealEnvVar, bulkImportEnvVars } = useApp();
   const [searchParams] = useSearchParams();
 
   const [projectFilter, setProjectFilter] = useState<string>(
@@ -34,6 +34,7 @@ export function EnvVarsPage() {
   const [envFilter, setEnvFilter] = useState<EnvironmentType | 'all'>('all');
   const [search, setSearch] = useState('');
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [revealedValues, setRevealedValues] = useState<Record<string, string>>({});
 
   // Add / Edit modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -71,8 +72,17 @@ export function EnvVarsPage() {
     });
   }, [envVars, projectFilter, envFilter, search]);
 
-  const toggleReveal = (id: string) => {
-    setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  const toggleReveal = async (item: EnvVariable) => {
+    const next = !revealedIds[item.id];
+    if (next && item.isSensitive && !revealedValues[item.id]) {
+      const decrypted = await revealEnvVar(item.projectId, item.id);
+      if (decrypted !== null) {
+        setRevealedValues((prev) => ({ ...prev, [item.id]: decrypted }));
+      } else {
+        return;
+      }
+    }
+    setRevealedIds((prev) => ({ ...prev, [item.id]: next }));
   };
 
   const openAddModal = () => {
@@ -272,6 +282,9 @@ export function EnvVarsPage() {
                 {filtered.map((item) => {
                   const isRevealed = Boolean(revealedIds[item.id]);
                   const showPlain = !item.isSensitive || isRevealed;
+                  const displayValue = showPlain
+                    ? (revealedValues[item.id] ?? item.value)
+                    : maskSecret(item.value);
 
                   return (
                     <tr key={item.id} className="transition hover:bg-slate-800/30">
@@ -291,12 +304,12 @@ export function EnvVarsPage() {
                       <td className="px-4 py-3.5 align-top">
                         <div className="flex items-center gap-1.5">
                           <code className="max-w-[240px] truncate rounded-md border border-slate-800 bg-[#070d1b] px-2.5 py-1 font-mono text-[11px] text-slate-300">
-                            {showPlain ? item.value : maskSecret(item.value)}
+                            {displayValue}
                           </code>
                           {item.isSensitive && (
                             <button
                               type="button"
-                              onClick={() => toggleReveal(item.id)}
+                              onClick={() => void toggleReveal(item)}
                               className="cursor-pointer rounded-md p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
                               title={isRevealed ? 'Hide value' : 'Reveal value'}
                             >
@@ -307,7 +320,7 @@ export function EnvVarsPage() {
                               )}
                             </button>
                           )}
-                          <CopyButton value={item.value} toastMessage={`Copied ${item.key}`} />
+                          <CopyButton value={revealedValues[item.id] ?? item.value} toastMessage={`Copied ${item.key}`} />
                         </div>
                       </td>
                       <td className="px-4 py-3.5 align-top">

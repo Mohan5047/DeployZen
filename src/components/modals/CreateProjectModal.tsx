@@ -27,7 +27,7 @@ interface CreateProjectModalProps {
 }
 
 export function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
-  const { createProject, settings } = useApp();
+  const { createProjectAsync, settings } = useApp();
   const navigate = useNavigate();
 
   const [name, setName] = useState('');
@@ -40,6 +40,7 @@ export function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
   const [outputDir, setOutputDir] = useState(FRAMEWORK_DEFAULTS['Next.js'].out);
   const [autoDeploy, setAutoDeploy] = useState(true);
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -53,29 +54,36 @@ export function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
     setOutputDir(FRAMEWORK_DEFAULTS[fw].out);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Project name is required.');
       return;
     }
-    const created = createProject({
-      name,
-      description,
-      repo,
-      branch,
-      framework,
-      region,
-      buildCommand,
-      outputDir,
-      autoDeploy,
-    });
-    setName('');
-    setDescription('');
-    setRepo('');
+    setSubmitting(true);
     setError('');
-    onClose();
-    navigate(`/projects/${created.id}`);
+    try {
+      const created = await createProjectAsync({
+        name,
+        description,
+        repo,
+        branch,
+        framework,
+        region,
+        buildCommand,
+        outputDir,
+        autoDeploy,
+      });
+      setName('');
+      setDescription('');
+      setRepo('');
+      onClose();
+      navigate(`/projects/${created.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create project.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -93,6 +101,7 @@ export function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
           <Button
             variant="primary"
             size="sm"
+            loading={submitting}
             icon={<Rocket className="h-3.5 w-3.5" />}
             onClick={handleSubmit}
           >

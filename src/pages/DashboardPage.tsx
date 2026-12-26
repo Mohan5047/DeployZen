@@ -28,7 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DEPLOYMENT_TREND_14D, DEPLOYMENT_TREND_7D, REGIONS } from '../data/mockData';
+import { REGIONS } from '../data/mockData';
 import { EnvBadge, FrameworkBadge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -40,12 +40,23 @@ interface ShellContext {
 }
 
 export function DashboardPage() {
-  const { projects, deployments, activity, triggerDeployment } = useApp();
+  const { projects, deployments, activity, dashboardStats, isSyncing, apiError, refreshData, triggerDeployment } =
+    useApp();
   const { openCreateProject } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const [range, setRange] = useState<'7d' | '14d'>('14d');
 
   const stats = useMemo(() => {
+    if (dashboardStats) {
+      return {
+        totalProjects: dashboardStats.totalProjects,
+        successCount: dashboardStats.successfulDeployments,
+        failedCount: dashboardStats.failedDeployments,
+        successRate: dashboardStats.successRate.toFixed(1),
+        avgDuration: dashboardStats.avgBuildDuration,
+        buildingCount: dashboardStats.activeDeployments,
+      };
+    }
     const totalProjects = projects.length;
     const successCount = deployments.filter((d) => d.status === 'ready').length;
     const failedCount = deployments.filter((d) => d.status === 'failed').length;
@@ -63,13 +74,28 @@ export function DashboardPage() {
       avgDuration: Math.round(avgDuration),
       buildingCount: deployments.filter((d) => d.status === 'building' || d.status === 'queued').length,
     };
-  }, [projects, deployments]);
+  }, [dashboardStats, projects, deployments]);
 
-  const chartData = range === '7d' ? DEPLOYMENT_TREND_7D : DEPLOYMENT_TREND_14D;
+  const trend14 = dashboardStats?.trend ?? [];
+  const chartData = range === '7d' ? trend14.slice(-7) : trend14;
+  const barChartData = trend14.slice(-7);
   const recentDeployments = deployments.slice(0, 6);
 
   return (
     <div className="space-y-6">
+      {apiError && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          <span>{apiError}</span>
+          <Button variant="secondary" size="xs" onClick={() => void refreshData()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {isSyncing && projects.length === 0 && (
+        <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/10 px-4 py-2.5 text-xs text-indigo-200">
+          Loading workspace telemetry from DeployZen API...
+        </div>
+      )}
       {/* Page Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
@@ -244,7 +270,7 @@ export function DashboardPage() {
 
           <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={DEPLOYMENT_TREND_7D} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}>
+              <BarChart data={barChartData} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}>
                 <defs>
                   <linearGradient id="dzBarGrad" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#8b5cf6" />
