@@ -8,7 +8,9 @@ export type Framework =
   | 'Next.js'
   | 'React'
   | 'Vite'
+  | 'Express'
   | 'Node.js'
+  | 'Static'
   | 'FastAPI'
   | 'Go'
   | 'Docker'
@@ -17,12 +19,45 @@ export type Framework =
 export type LogLevel = 'info' | 'success' | 'warn' | 'error' | 'cmd';
 
 export type BuildStage =
+  | 'Queued'
+  | 'SourceRetrieval'
+  | 'Configuration'
+  | 'DockerBuild'
+  | 'ImageValidation'
+  | 'ContainerStartup'
+  | 'HealthCheck'
   | 'Clone'
   | 'Install'
   | 'Build'
   | 'Test'
   | 'Containerize'
   | 'Deploy';
+
+export interface DockerImageInfo {
+  id: string;
+  projectId: string;
+  imageName: string;
+  imageTag: string;
+  digest?: string | null;
+  sizeBytes: number;
+  buildStatus: 'Pending' | 'Building' | 'Ready' | 'Failed';
+  createdAt: string;
+}
+
+export interface ContainerInfo {
+  id: string;
+  deploymentId: string;
+  containerId: string;
+  imageName: string;
+  internalPort: number;
+  hostPort: number;
+  status: 'Created' | 'Running' | 'Stopped' | 'Exited' | 'Removing' | 'Failed';
+  healthStatus: 'Unknown' | 'Starting' | 'Healthy' | 'Unhealthy';
+  cpuPercent: number;
+  memoryUsageMb: number;
+  memoryLimitMb: number;
+  createdAt: string;
+}
 
 export interface Project {
   id: string;
@@ -43,11 +78,15 @@ export interface Project {
   totalDeployments: number;
   autoDeploy: boolean;
   buildCommand: string;
+  startCommand?: string;
   outputDir: string;
+  dockerfilePath?: string;
+  healthCheckPath?: string;
   nodeVersion: string;
   monthlyRequests: string;
   uptimePercent: number;
   createdAt: string;
+  dockerImages?: DockerImageInfo[];
 }
 
 export interface DeploymentStageStep {
@@ -65,6 +104,7 @@ export interface Deployment {
   framework: Framework;
   environment: EnvironmentType;
   status: DeploymentStatus;
+  rawStatus?: string;
   commitHash: string;
   commitMessage: string;
   branch: string;
@@ -78,7 +118,10 @@ export interface Deployment {
   stages: DeploymentStageStep[];
   buildCacheHit: boolean;
   bundleSizeKb?: number;
+  failingStage?: string;
   errorSummary?: string;
+  dockerImage?: DockerImageInfo | null;
+  container?: ContainerInfo | null;
 }
 
 export interface BuildLogLine {

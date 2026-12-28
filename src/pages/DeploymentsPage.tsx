@@ -45,6 +45,7 @@ export function DeploymentsPage() {
   const [targetProjectId, setTargetProjectId] = useState(projects[0]?.id || '');
   const [targetEnv, setTargetEnv] = useState<EnvironmentType>('production');
   const [targetBranch, setTargetBranch] = useState(projects[0]?.branch || 'main');
+  const [commitHash, setCommitHash] = useState('');
   const [commitMsg, setCommitMsg] = useState('');
 
   useEffect(() => {
@@ -90,11 +91,13 @@ export function DeploymentsPage() {
       projectId: targetProjectId,
       environment: targetEnv,
       branch: targetBranch,
+      commitHash: commitHash.trim() || undefined,
       commitMessage: commitMsg.trim() || undefined,
       trigger: 'Manual',
     });
     setDeployModalOpen(false);
     setCommitMsg('');
+    setCommitHash('');
     if (created) setSelectedDep(created);
   };
 
@@ -256,6 +259,11 @@ export function DeploymentsPage() {
                     </td>
                     <td className="px-4 py-3.5">
                       <StatusBadge status={dep.status} />
+                      {dep.container && (
+                        <p className="mt-1 font-mono text-[10px] text-slate-400">
+                          {dep.container.status} · {dep.container.healthStatus}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 font-mono text-slate-300 tabular-nums">
                       <span className="inline-flex items-center gap-1">
@@ -560,6 +568,17 @@ export function DeploymentsPage() {
                 className="w-full rounded-xl border border-slate-700/80 bg-[#090f1d] px-3.5 py-2 font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
               />
             </div>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-slate-300">
+              Commit Hash (optional)
+            </label>
+            <input
+              value={commitHash}
+              onChange={(e) => setCommitHash(e.target.value)}
+              placeholder="Leave blank for latest commit on branch"
+              className="w-full rounded-xl border border-slate-700/80 bg-[#090f1d] px-3.5 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-300">

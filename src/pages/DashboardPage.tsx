@@ -40,8 +40,18 @@ interface ShellContext {
 }
 
 export function DashboardPage() {
-  const { projects, deployments, activity, dashboardStats, isSyncing, apiError, refreshData, triggerDeployment } =
-    useApp();
+  const {
+    projects,
+    deployments,
+    activity,
+    dashboardStats,
+    dockerStatus,
+    containers,
+    isSyncing,
+    apiError,
+    refreshData,
+    triggerDeployment,
+  } = useApp();
   const { openCreateProject } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const [range, setRange] = useState<'7d' | '14d'>('14d');
@@ -407,11 +417,33 @@ export function DashboardPage() {
                 <Server className="h-4 w-4 text-indigo-400" />
                 <h3 className="text-sm font-semibold text-white">System Overview</h3>
               </div>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                  dockerStatus?.daemonRunning ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+                title={dockerStatus?.error || 'Docker Engine status'}
+              >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Operational
+                {dockerStatus
+                  ? dockerStatus.daemonRunning
+                    ? `Docker ${dockerStatus.serverVersion || 'Online'}`
+                    : 'Docker Offline'
+                  : 'Operational'}
               </span>
             </div>
+
+            {dockerStatus && (
+              <div className="mb-3 flex items-center justify-between rounded-xl border border-slate-800/80 bg-[#080e1d] px-3 py-2 text-[11px]">
+                <span className="text-slate-400">
+                  {dockerStatus.daemonRunning
+                    ? `${containers.filter((c) => c.status === 'Running').length} active containers`
+                    : dockerStatus.error || 'Docker daemon not running'}
+                </span>
+                <span className="font-mono text-indigo-300">
+                  {dockerStatus.daemonRunning ? `${dockerStatus.imagesCount ?? 0} images` : 'standby'}
+                </span>
+              </div>
+            )}
 
             <div className="space-y-3">
               {REGIONS.slice(0, 4).map((r) => (

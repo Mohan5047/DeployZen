@@ -1,14 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_SETTINGS, INITIAL_API_TOKENS } from '../data/mockData';
 import {
+  containersApi,
   dashboardApi,
   deploymentsApi,
+  dockerApi,
   envApi,
   projectsApi,
   type ApiActivity,
+  type ApiContainer,
   type ApiDashboardStats,
   type ApiDeployment,
   type ApiDeploymentStatus,
+  type ApiDockerSystemStatus,
   type ApiEnvScope,
   type ApiEnvVariable,
   type ApiProject,
@@ -18,6 +22,7 @@ import type {
   ActivityEvent,
   ApiToken,
   BuildLogLine,
+  BuildStage,
   Deployment,
   DeploymentStageStep,
   DeploymentStatus,
@@ -38,7 +43,9 @@ const KNOWN_FRAMEWORKS: Framework[] = [
   'Next.js',
   'React',
   'Vite',
+  'Express',
   'Node.js',
+  'Static',
   'FastAPI',
   'Go',
   'Docker',
@@ -65,6 +72,14 @@ function mapDeploymentStatus(status: ApiDeploymentStatus): DeploymentStatus {
       return 'ready';
     case 'Failed':
       return 'failed';
+    case 'Canceled':
+      return 'canceled';
+    case 'SourceRetrieval':
+    case 'Configuration':
+    case 'DockerBuild':
+    case 'ImageValidation':
+    case 'ContainerStartup':
+    case 'HealthCheck':
     case 'Building':
     case 'Deploying':
       return 'building';
@@ -74,49 +89,62 @@ function mapDeploymentStatus(status: ApiDeploymentStatus): DeploymentStatus {
   }
 }
 
-function mapStages(status: ApiDeploymentStatus, totalDuration: number): DeploymentStageStep[] {
+const DOCKER_PIPELINE_STAGES: BuildStage[] = [
+  'SourceRetrieval',
+  'Configuration',
+  'DockerBuild',
+  'ImageValidation',
+  'ContainerStartup',
+  'HealthCheck',
+];
+
+function mapStages(
+  status: ApiDeploymentStatus,
+  totalDuration: number,
+  failingStage?: string | null
+): DeploymentStageStep[] {
   const stepDur = totalDuration > 0 ? Math.max(1, Math.round(totalDuration / 6)) : 0;
   if (status === 'Success') {
-    return (['Clone', 'Install', 'Build', 'Test', 'Containerize', 'Deploy'] as const).map((stage) => ({
+    return DOCKER_PIPELINE_STAGES.map((stage) => ({
       stage,
       status: 'completed',
       durationSec: stepDur,
     }));
   }
-  if (status === 'Failed') {
-    return [
-      { stage: 'Clone', status: 'completed', durationSec: stepDur },
-      { stage: 'Install', status: 'completed', durationSec: stepDur },
-      { stage: 'Build', status: 'completed', durationSec: stepDur },
-      { stage: 'Test', status: 'failed', durationSec: stepDur },
-      { stage: 'Containerize', status: 'pending', durationSec: 0 },
-      { stage: 'Deploy', status: 'pending', durationSec: 0 },
-    ];
+
+  if (status === 'Failed' || status === 'Canceled') {
+    const failIdx = failingStage
+      ? DOCKER_PIPELINE_STAGES.indexOf(failingStage as BuildStage)
+      : 2;
+    const resolvedFailIdx = failIdx >= 0 ? failIdx : 2;
+    return DOCKER_PIPELINE_STAGES.map((stage, i) => ({
+      stage,
+      status:
+        i < resolvedFailIdx
+          ? 'completed'
+          : i === resolvedFailIdx
+            ? 'failed'
+            : 'pending',
+      durationSec: i <= resolvedFailIdx ? stepDur : 0,
+    }));
   }
-  if (status === 'Deploying') {
-    return [
-      { stage: 'Clone', status: 'completed', durationSec: stepDur },
-      { stage: 'Install', status: 'completed', durationSec: stepDur },
-      { stage: 'Build', status: 'completed', durationSec: stepDur },
-      { stage: 'Test', status: 'completed', durationSec: stepDur },
-      { stage: 'Containerize', status: 'completed', durationSec: stepDur },
-      { stage: 'Deploy', status: 'running', durationSec: stepDur },
-    ];
-  }
-  if (status === 'Building') {
-    return [
-      { stage: 'Clone', status: 'completed', durationSec: stepDur },
-      { stage: 'Install', status: 'completed', durationSec: stepDur },
-      { stage: 'Build', status: 'running', durationSec: stepDur },
-      { stage: 'Test', status: 'pending', durationSec: 0 },
-      { stage: 'Containerize', status: 'pending', durationSec: 0 },
-      { stage: 'Deploy', status: 'pending', durationSec: 0 },
-    ];
-  }
-  return (['Clone', 'Install', 'Build', 'Test', 'Containerize', 'Deploy'] as const).map((stage) => ({
+
+  const activeIdxMap: Partial<Record<ApiDeploymentStatus, number>> = {
+    SourceRetrieval: 0,
+    Configuration: 1,
+    DockerBuild: 2,
+    Building: 2,
+    ImageValidation: 3,
+    ContainerStartup: 4,
+    Deploying: 4,
+    HealthCheck: 5,
+  };
+  const activeIdx = activeIdxMap[status] ?? -1;
+
+  return DOCKER_PIPELINE_STAGES.map((stage, i) => ({
     stage,
-    status: 'pending',
-    durationSec: 0,
+    status: i < activeIdx ? 'completed' : i === activeIdx ? 'running' : 'pending',
+    durationSec: i <= activeIdx ? stepDur : 0,
   }));
 }
 
@@ -124,7 +152,10 @@ function mapApiProject(p: ApiProject): Project {
   const last = p.stats?.lastDeployment ?? null;
   let status: ProjectStatus = 'healthy';
   if (last?.status === 'Failed') status = 'degraded';
-  else if (last?.status === 'Building' || last?.status === 'Deploying' || last?.status === 'Queued') {
+  else if (
+    last?.status &&
+    !['Success', 'Failed', 'Canceled'].includes(last.status)
+  ) {
     status = 'building';
   }
 
@@ -138,7 +169,7 @@ function mapApiProject(p: ApiProject): Project {
     framework: asFramework(p.framework),
     status,
     region: p.region,
-    url: last?.deploymentUrl || `https://${p.slug}.deployzen.app`,
+    url: last?.deploymentUrl || `/apps/${p.slug}`,
     lastDeployedAt: last ? formatRelativeTime(last.createdAt) : 'Not deployed yet',
     lastCommitMessage: last?.commitMessage || 'Initial repository connection',
     lastCommitHash: last?.commitHash?.slice(0, 7) || '—',
@@ -147,11 +178,15 @@ function mapApiProject(p: ApiProject): Project {
     totalDeployments: p.stats?.totalDeployments ?? 0,
     autoDeploy: p.autoDeploy,
     buildCommand: p.buildCommand,
+    startCommand: p.startCommand,
     outputDir: p.outputDir,
-    nodeVersion: p.framework === 'FastAPI' ? 'Python 3.12' : p.framework === 'Go' ? 'Go 1.23' : '22.x',
+    dockerfilePath: p.dockerfilePath,
+    healthCheckPath: p.healthCheckPath,
+    nodeVersion: p.framework === 'FastAPI' ? 'Python 3.12' : p.framework === 'Go' ? 'Go 1.23' : 'Node 20',
     monthlyRequests: '—',
     uptimePercent: status === 'degraded' ? 98.9 : 99.98,
     createdAt: p.createdAt.slice(0, 10),
+    dockerImages: p.dockerImages ?? [],
   };
 }
 
@@ -171,6 +206,7 @@ function mapApiDeployment(d: ApiDeployment): Deployment {
     framework: asFramework(d.project?.framework || 'Node.js'),
     environment: d.environment,
     status: mapDeploymentStatus(d.status),
+    rawStatus: d.status,
     commitHash: d.commitHash.slice(0, 7),
     commitMessage: d.commitMessage,
     branch: d.branch,
@@ -179,23 +215,31 @@ function mapApiDeployment(d: ApiDeployment): Deployment {
     durationSec: d.buildDuration,
     createdAt: formatRelativeTime(d.createdAt),
     region: d.project?.region || 'us-east-1',
-    previewUrl: d.deploymentUrl || `https://${d.project?.slug || 'app'}.deployzen.app`,
+    previewUrl: d.deploymentUrl || `/apps/${d.project?.slug || 'app'}`,
     trigger: (['Git Push', 'Manual', 'PR Preview', 'Rollback', 'API'].includes(d.trigger)
       ? d.trigger
       : 'Manual') as Deployment['trigger'],
-    stages: mapStages(d.status, d.buildDuration),
+    stages: mapStages(d.status, d.buildDuration, d.failingStage),
     buildCacheHit: true,
-    errorSummary: d.errorSummary ?? undefined,
+    failingStage: d.failingStage ?? undefined,
+    errorSummary: d.errorMessage ?? d.errorSummary ?? undefined,
+    dockerImage: d.dockerImage ?? null,
+    container: d.container ?? null,
   };
 }
 
 function mapApiLogs(d: ApiDeployment): BuildLogLine[] {
-  const entries = Array.isArray(d.logs) ? d.logs : [];
+  const entries =
+    Array.isArray(d.deploymentLogs) && d.deploymentLogs.length > 0
+      ? d.deploymentLogs
+      : Array.isArray(d.logs)
+        ? d.logs
+        : [];
   return entries.map((entry, idx) => ({
     id: entry.id || `${d.id}-log-${idx}`,
     deploymentId: d.id,
     timestamp: entry.timestamp || '00:00:00.000',
-    stage: entry.stage || 'Build',
+    stage: (entry.stage || 'DockerBuild') as BuildStage,
     level: entry.level || 'info',
     message: entry.message || '',
   }));
@@ -260,7 +304,9 @@ interface CreateProjectInput {
   framework: Framework;
   region: string;
   buildCommand: string;
+  startCommand?: string;
   outputDir: string;
+  healthCheckPath?: string;
   autoDeploy: boolean;
 }
 
@@ -268,7 +314,9 @@ interface TriggerDeployInput {
   projectId: string;
   environment?: EnvironmentType;
   branch?: string;
+  commitHash?: string;
   commitMessage?: string;
+  healthCheckPath?: string;
   trigger?: Deployment['trigger'];
 }
 
@@ -279,6 +327,8 @@ interface AppContextValue {
   envVars: EnvVariable[];
   activity: ActivityEvent[];
   dashboardStats: ApiDashboardStats | null;
+  dockerStatus: ApiDockerSystemStatus | null;
+  containers: ApiContainer[];
   notifications: NotificationItem[];
   apiTokens: ApiToken[];
   settings: UserSettings;
@@ -286,6 +336,11 @@ interface AppContextValue {
   isSyncing: boolean;
   apiError: string | null;
   refreshData: () => Promise<void>;
+  startContainer: (containerId: string) => Promise<void>;
+  stopContainer: (containerId: string) => Promise<void>;
+  restartContainer: (containerId: string) => Promise<void>;
+  removeContainer: (containerId: string) => Promise<void>;
+  fetchContainerLogs: (containerId: string) => Promise<string[]>;
   createProject: (input: CreateProjectInput) => Project | null;
   createProjectAsync: (input: CreateProjectInput) => Promise<Project>;
   updateProjectAsync: (
@@ -333,6 +388,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [envVars, setEnvVars] = useState<EnvVariable[]>([]);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [dashboardStats, setDashboardStats] = useState<ApiDashboardStats | null>(null);
+  const [dockerStatus, setDockerStatus] = useState<ApiDockerSystemStatus | null>(null);
+  const [containers, setContainers] = useState<ApiContainer[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [apiTokens, setApiTokens] = useState<ApiToken[]>(INITIAL_API_TOKENS);
   const [settings, setSettings] = useState<UserSettings>(() => loadUiSettings());
@@ -383,16 +440,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setEnvVars([]);
       setActivity([]);
       setDashboardStats(null);
+      setDockerStatus(null);
+      setContainers([]);
       return;
     }
 
     if (!quiet) setIsSyncing(true);
     try {
-      const [projRes, depRes, statsRes, actRes] = await Promise.all([
+      const [projRes, depRes, statsRes, actRes, dockerRes, containersRes] = await Promise.all([
         projectsApi.list(),
         deploymentsApi.list({ limit: 100 }),
         dashboardApi.stats(14),
         dashboardApi.activity(30),
+        dockerApi.status().catch(() => ({ docker: null })),
+        containersApi.list().catch(() => ({ containers: [], total: 0 })),
       ]);
 
       const mappedProjects = projRes.projects.map(mapApiProject);
@@ -405,6 +466,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLogs(mappedLogs);
       setDashboardStats(statsRes);
       setActivity(mappedActivity);
+      if (dockerRes.docker) setDockerStatus(dockerRes.docker);
+      setContainers(containersRes.containers);
       setApiError(null);
 
       // Derive notifications from recent activity
@@ -484,13 +547,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         branch: input.branch.trim() || 'main',
         region: input.region,
         buildCommand: input.buildCommand.trim() || 'npm run build',
+        startCommand: input.startCommand?.trim() || 'npm start',
         outputDir: input.outputDir.trim() || 'dist',
+        healthCheckPath: input.healthCheckPath?.trim() || '/',
         autoDeploy: input.autoDeploy,
       });
 
       const mapped = mapApiProject(createdApi);
       setProjects((prev) => [mapped, ...prev]);
-      toast.success(`Project "${mapped.name}" created`, 'Launching initial simulated deployment...');
+      toast.success(`Project "${mapped.name}" created`, 'Launching Docker deployment pipeline...');
 
       // Automatically trigger initial deployment record
       try {
@@ -594,7 +659,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           projectId: input.projectId,
           environment: envScope,
           branch: input.branch || targetProj?.branch,
+          commitHash: input.commitHash,
           commitMessage: input.commitMessage,
+          healthCheckPath: input.healthCheckPath,
           trigger: input.trigger || 'Manual',
         })
         .then(({ deployment }) => {
@@ -603,7 +670,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setLogs((prev) => [...prev, ...mapApiLogs(deployment)]);
           toast.info(
             `Deployment queued`,
-            `Simulated build started for ${targetProj?.name || 'project'} (${envScope}).`
+            `Docker pipeline started for ${targetProj?.name || 'project'} (${envScope}).`
           );
           void fetchAllData(true);
         })
@@ -621,12 +688,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const cancelDeployment = useCallback(
     (deploymentId: string) => {
       void deploymentsApi
-        .updateStatus(deploymentId, {
-          status: 'Failed',
-          errorSummary: 'Deployment canceled manually by user.',
-        })
+        .cancel(deploymentId)
         .then(() => {
-          toast.warning('Deployment halted', 'Marked as failed/canceled.');
+          toast.warning('Deployment canceled', 'Build pipeline halted and temporary resources cleaned up.');
           void fetchAllData(true);
         })
         .catch((err) => {
@@ -635,6 +699,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [fetchAllData, toast]
   );
+
+  const startContainer = useCallback(
+    async (containerId: string) => {
+      await containersApi.start(containerId);
+      toast.success('Container started');
+      await fetchAllData(true);
+    },
+    [fetchAllData, toast]
+  );
+
+  const stopContainer = useCallback(
+    async (containerId: string) => {
+      await containersApi.stop(containerId);
+      toast.info('Container stopped');
+      await fetchAllData(true);
+    },
+    [fetchAllData, toast]
+  );
+
+  const restartContainer = useCallback(
+    async (containerId: string) => {
+      await containersApi.restart(containerId);
+      toast.success('Container restarted');
+      await fetchAllData(true);
+    },
+    [fetchAllData, toast]
+  );
+
+  const removeContainer = useCallback(
+    async (containerId: string) => {
+      await containersApi.remove(containerId);
+      toast.warning('Container removed');
+      await fetchAllData(true);
+    },
+    [fetchAllData, toast]
+  );
+
+  const fetchContainerLogs = useCallback(async (containerId: string) => {
+    const res = await containersApi.logs(containerId, 120);
+    return res.lines;
+  }, []);
 
   const rollbackDeployment = useCallback(
     (deploymentId: string) => {
@@ -838,6 +943,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     envVars,
     activity,
     dashboardStats,
+    dockerStatus,
+    containers,
     notifications,
     apiTokens,
     settings,
@@ -845,6 +952,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isSyncing,
     apiError,
     refreshData: () => fetchAllData(false),
+    startContainer,
+    stopContainer,
+    restartContainer,
+    removeContainer,
+    fetchContainerLogs,
     createProject,
     createProjectAsync,
     updateProjectAsync,

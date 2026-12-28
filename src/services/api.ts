@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { apiRequest, getStoredToken } from './apiClient';
 
 export interface ApiUser {
   id: string;
@@ -14,13 +14,109 @@ export interface ApiUser {
   updatedAt: string;
 }
 
-export type ApiDeploymentStatus = 'Queued' | 'Building' | 'Deploying' | 'Success' | 'Failed';
+export type ApiDeploymentStatus =
+  | 'Queued'
+  | 'SourceRetrieval'
+  | 'Configuration'
+  | 'DockerBuild'
+  | 'ImageValidation'
+  | 'ContainerStartup'
+  | 'HealthCheck'
+  | 'Building'
+  | 'Deploying'
+  | 'Success'
+  | 'Failed'
+  | 'Canceled';
+
 export type ApiEnvScope = 'development' | 'preview' | 'production';
+
+export interface ApiDockerSystemStatus {
+  available: boolean;
+  daemonRunning: boolean;
+  clientVersion: string | null;
+  serverVersion: string | null;
+  os: string | null;
+  architecture: string | null;
+  cpus: number | null;
+  memoryTotalBytes: number | null;
+  containersRunning: number | null;
+  containersTotal: number | null;
+  imagesCount: number | null;
+  driver: string | null;
+  error?: string;
+}
+
+export interface ApiDockerImage {
+  id: string;
+  projectId: string;
+  imageName: string;
+  imageTag: string;
+  digest: string | null;
+  sizeBytes: number;
+  buildStatus: 'Pending' | 'Building' | 'Ready' | 'Failed';
+  createdAt: string;
+}
+
+export interface ApiContainer {
+  id: string;
+  deploymentId: string;
+  containerId: string;
+  imageName: string;
+  internalPort: number;
+  hostPort: number;
+  status: 'Created' | 'Running' | 'Stopped' | 'Exited' | 'Removing' | 'Failed';
+  healthStatus: 'Unknown' | 'Starting' | 'Healthy' | 'Unhealthy';
+  cpuPercent: number;
+  memoryUsageMb: number;
+  memoryLimitMb: number;
+  createdAt: string;
+  updatedAt: string;
+  deployment?: {
+    id: string;
+    projectId: string;
+    status: ApiDeploymentStatus;
+    environment: ApiEnvScope;
+    deploymentUrl: string | null;
+    commitHash: string;
+    project?: {
+      id: string;
+      name: string;
+      slug: string;
+      framework: string;
+      region: string;
+    };
+  };
+}
+
+export interface ApiRepoInspection {
+  repository: {
+    repositoryUrl: string;
+    normalizedUrl: string;
+    accessible: boolean;
+    defaultBranch: string;
+    branches: string[];
+    latestCommit: string | null;
+    error?: string;
+  };
+  detection: {
+    framework: string;
+    runtime: string;
+    buildCommand: string;
+    startCommand: string;
+    outputDir: string;
+    internalPort: number;
+    healthCheckPath: string;
+    hasCustomDockerfile: boolean;
+    dependencies: string[];
+    notes: string[];
+  } | null;
+}
 
 export interface ApiLogEntry {
   id: string;
+  deploymentId?: string;
   timestamp: string;
-  stage: 'Clone' | 'Install' | 'Build' | 'Test' | 'Containerize' | 'Deploy';
+  stage: string;
   level: 'info' | 'success' | 'warn' | 'error' | 'cmd';
   message: string;
 }
@@ -28,6 +124,8 @@ export interface ApiLogEntry {
 export interface ApiDeployment {
   id: string;
   projectId: string;
+  imageId?: string | null;
+  containerId?: string | null;
   status: ApiDeploymentStatus;
   environment: ApiEnvScope;
   branch: string;
@@ -36,9 +134,16 @@ export interface ApiDeployment {
   trigger: string;
   author: string;
   buildDuration: number;
+  internalPort?: number | null;
+  healthCheckPath?: string;
   deploymentUrl: string | null;
+  failingStage?: string | null;
+  errorMessage?: string | null;
   errorSummary: string | null;
   logs: ApiLogEntry[];
+  deploymentLogs?: ApiLogEntry[];
+  dockerImage?: ApiDockerImage | null;
+  container?: ApiContainer | null;
   createdAt: string;
   updatedAt: string;
   project?: {
@@ -62,11 +167,15 @@ export interface ApiProject {
   branch: string;
   region: string;
   buildCommand: string;
+  startCommand?: string;
   outputDir: string;
+  dockerfilePath?: string;
+  healthCheckPath?: string;
   autoDeploy: boolean;
   userId: string;
   createdAt: string;
   updatedAt: string;
+  dockerImages?: ApiDockerImage[];
   deployments?: Array<Partial<ApiDeployment> & { id: string; status: ApiDeploymentStatus; createdAt: string }>;
   stats?: {
     totalDeployments: number;
@@ -192,13 +301,19 @@ export const projectsApi = {
     branch?: string;
     region?: string;
     buildCommand?: string;
+    startCommand?: string;
     outputDir?: string;
+    dockerfilePath?: string;
+    healthCheckPath?: string;
     autoDeploy?: boolean;
   }) {
     return apiRequest<{ project: ApiProject }>('/projects', {
       method: 'POST',
       body: payload,
     });
+  },
+  images(projectId: string) {
+    return apiRequest<{ images: ApiDockerImage[]; total: number }>(`/projects/${projectId}/images`);
   },
   update(
     id: string,
@@ -210,7 +325,10 @@ export const projectsApi = {
       branch: string;
       region: string;
       buildCommand: string;
+      startCommand: string;
       outputDir: string;
+      dockerfilePath: string;
+      healthCheckPath: string;
       autoDeploy: boolean;
     }>
   ) {
@@ -246,14 +364,28 @@ export const deploymentsApi = {
     branch?: string;
     commitHash?: string;
     commitMessage?: string;
+    healthCheckPath?: string;
     trigger?: string;
-    simulate?: boolean;
-    simulateOutcome?: 'Success' | 'Failed';
+    runEngine?: boolean;
   }) {
     return apiRequest<{ deployment: ApiDeployment }>('/deployments', {
       method: 'POST',
       body: payload,
     });
+  },
+  cancel(id: string) {
+    return apiRequest<{ deployment: ApiDeployment }>(`/deployments/${id}/cancel`, {
+      method: 'POST',
+    });
+  },
+  logs(id: string) {
+    return apiRequest<{ logs: ApiLogEntry[]; total: number }>(`/deployments/${id}/logs`);
+  },
+  streamUrl(id: string) {
+    const base = ((import.meta.env.VITE_API_URL as string | undefined) || '/api').replace(/\/$/, '');
+    const token = getStoredToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${base}/deployments/${id}/logs/stream${qs}`;
   },
   updateStatus(
     id: string,
@@ -325,5 +457,49 @@ export const dashboardApi = {
   },
   activity(limit = 30) {
     return apiRequest<{ activities: ApiActivity[]; total: number }>(`/activity?limit=${limit}`);
+  },
+};
+
+export const dockerApi = {
+  status() {
+    return apiRequest<{ docker: ApiDockerSystemStatus }>('/docker/status');
+  },
+};
+
+export const repoApi = {
+  inspect(payload: { repositoryUrl: string; branch?: string; detectFramework?: boolean }) {
+    return apiRequest<ApiRepoInspection>('/repositories/inspect', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+};
+
+export const containersApi = {
+  list(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiRequest<{ containers: ApiContainer[]; total: number }>(`/containers${qs}`);
+  },
+  get(id: string) {
+    return apiRequest<{ container: ApiContainer }>(`/containers/${id}`);
+  },
+  start(id: string) {
+    return apiRequest<{ container: ApiContainer }>(`/containers/${id}/start`, { method: 'POST' });
+  },
+  stop(id: string) {
+    return apiRequest<{ container: ApiContainer }>(`/containers/${id}/stop`, { method: 'POST' });
+  },
+  restart(id: string) {
+    return apiRequest<{ container: ApiContainer }>(`/containers/${id}/restart`, { method: 'POST' });
+  },
+  logs(id: string, tail = 120) {
+    return apiRequest<{ containerId: string; status: string; lines: string[] }>(
+      `/containers/${id}/logs?tail=${tail}`
+    );
+  },
+  remove(id: string) {
+    return apiRequest<{ id: string; containerId: string; removed: boolean }>(`/containers/${id}`, {
+      method: 'DELETE',
+    });
   },
 };

@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { deploymentsApi, type ApiLogEntry } from '../services/api';
 import type { BuildStage, LogLevel } from '../types';
 import { StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -20,18 +21,19 @@ import { downloadTextFile } from '../utils/format';
 
 const STAGES: Array<BuildStage | 'All'> = [
   'All',
-  'Clone',
-  'Install',
-  'Build',
-  'Test',
-  'Containerize',
-  'Deploy',
+  'Queued',
+  'SourceRetrieval',
+  'Configuration',
+  'DockerBuild',
+  'ImageValidation',
+  'ContainerStartup',
+  'HealthCheck',
 ];
 
 const LEVELS: Array<LogLevel | 'all'> = ['all', 'info', 'cmd', 'success', 'warn', 'error'];
 
 export function BuildLogsPage() {
-  const { deployments, logs, settings, triggerDeployment } = useApp();
+  const { deployments, logs, settings, triggerDeployment, refreshData } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialDepId = searchParams.get('deployment') || deployments[0]?.id || '';
@@ -40,6 +42,8 @@ export function BuildLogsPage() {
   const [levelFilter, setLevelFilter] = useState<LogLevel | 'all'>('all');
   const [search, setSearch] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
+  const [streamedLogs, setStreamedLogs] = useState<ApiLogEntry[]>([]);
+  const [streamConnected, setStreamConnected] = useState(false);
   const terminalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -54,10 +58,59 @@ export function BuildLogsPage() {
     [deployments, selectedDepId]
   );
 
-  const depLogs = useMemo(
-    () => logs.filter((l) => l.deploymentId === activeDep?.id),
-    [logs, activeDep?.id]
-  );
+  // Subscribe to Server-Sent Events stream for real-time Docker build logs
+  useEffect(() => {
+    if (!activeDep?.id) {
+      setStreamedLogs([]);
+      setStreamConnected(false);
+      return;
+    }
+
+    setStreamedLogs([]);
+    const es = new EventSource(deploymentsApi.streamUrl(activeDep.id));
+    setStreamConnected(true);
+
+    es.addEventListener('log', (evt) => {
+      try {
+        const entry = JSON.parse((evt as MessageEvent).data) as ApiLogEntry;
+        setStreamedLogs((prev) =>
+          prev.some((p) => p.id === entry.id) ? prev : [...prev, entry]
+        );
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+
+    es.addEventListener('done', () => {
+      setStreamConnected(false);
+      es.close();
+      void refreshData();
+    });
+
+    es.onerror = () => {
+      setStreamConnected(false);
+      es.close();
+    };
+
+    return () => {
+      setStreamConnected(false);
+      es.close();
+    };
+  }, [activeDep?.id, refreshData]);
+
+  const depLogs = useMemo(() => {
+    if (streamedLogs.length > 0) {
+      return streamedLogs.map((l, idx) => ({
+        id: l.id || `${activeDep?.id}-${idx}`,
+        deploymentId: activeDep?.id || '',
+        timestamp: l.timestamp.includes('T') ? l.timestamp.slice(11, 23) : l.timestamp,
+        stage: l.stage as BuildStage,
+        level: l.level,
+        message: l.message,
+      }));
+    }
+    return logs.filter((l) => l.deploymentId === activeDep?.id);
+  }, [streamedLogs, logs, activeDep?.id]);
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -142,7 +195,7 @@ export function BuildLogsPage() {
               if (next) handleSelectDeployment(next.id);
             }}
           >
-            Simulate Live Build
+            Trigger Build
           </Button>
           <Button
             variant="outline"
@@ -230,10 +283,10 @@ export function BuildLogsPage() {
               <Terminal className="h-3.5 w-3.5 text-indigo-400" />
               {activeDep?.projectSlug || 'runner'}@{activeDep?.region || 'us-east-1'}:~/{activeDep?.id}
             </span>
-            {activeDep?.status === 'building' && (
+            {(activeDep?.status === 'building' || streamConnected) && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400" />
-                STREAMING
+                LIVE SSE STREAM
               </span>
             )}
           </div>

@@ -1,6 +1,8 @@
 import { Link, useParams } from 'react-router-dom';
 import {
+  Activity,
   ArrowLeft,
+  Box,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -59,6 +61,11 @@ export function DeploymentDetailPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-mono text-2xl font-bold tracking-tight text-white">{dep.id}</h2>
             <StatusBadge status={dep.status} />
+            {dep.rawStatus && (
+              <span className="rounded-md border border-slate-700/80 bg-[#0d1527] px-2 py-0.5 font-mono text-[11px] text-indigo-300">
+                {dep.rawStatus}
+              </span>
+            )}
             <EnvBadge env={dep.environment} />
             <FrameworkBadge framework={dep.framework} />
           </div>
@@ -154,11 +161,49 @@ export function DeploymentDetailPage() {
         </Card>
       </div>
 
+      {(dep.dockerImage || dep.container) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {dep.dockerImage && (
+            <Card padding="sm">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                  <Box className="h-3.5 w-3.5 text-indigo-400" />
+                  Docker Image
+                </span>
+                <span className="font-mono text-[11px] text-slate-400">
+                  {dep.dockerImage.buildStatus}
+                </span>
+              </div>
+              <p className="mt-1.5 truncate font-mono text-xs text-indigo-300">
+                {dep.dockerImage.imageName}:{dep.dockerImage.imageTag}
+              </p>
+            </Card>
+          )}
+          {dep.container && (
+            <Card padding="sm">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+                  <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                  Container {dep.container.containerId}
+                </span>
+                <span className="font-mono text-[11px] text-emerald-300">
+                  {dep.container.status} · {dep.container.healthStatus}
+                </span>
+              </div>
+              <p className="mt-1.5 font-mono text-xs text-slate-400">
+                Internal :{dep.container.internalPort} · {dep.container.memoryUsageMb}/
+                {dep.container.memoryLimitMb} MB
+              </p>
+            </Card>
+          )}
+        </div>
+      )}
+
       {dep.errorSummary && (
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-200">
           <p className="flex items-center gap-2 font-semibold text-rose-300">
             <XCircle className="h-4 w-4" />
-            Pipeline Error Diagnostic
+            Pipeline Error Diagnostic {dep.failingStage ? `(${dep.failingStage})` : ''}
           </p>
           <p className="mt-1.5 font-mono text-[12px] leading-relaxed">{dep.errorSummary}</p>
         </div>
