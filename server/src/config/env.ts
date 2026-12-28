@@ -1,4 +1,6 @@
 import dotenv from 'dotenv';
+import os from 'os';
+import path from 'path';
 import { z } from 'zod';
 
 dotenv.config();
@@ -22,10 +24,29 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(15 * 60 * 1000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  DEPLOY_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(30),
   SIMULATE_DEPLOYMENTS: z
     .string()
     .optional()
-    .transform((v) => v !== 'false'),
+    .transform((v) => v === 'true'),
+  DEPLOYMENT_MODE: z.enum(['docker', 'auto']).default('docker'),
+  BUILD_WORKSPACES_DIR: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim() ? path.resolve(v) : path.join(os.tmpdir(), 'deployzen-builds'))),
+  PORT_RANGE_START: z.coerce.number().int().min(1024).max(65000).default(31000),
+  PORT_RANGE_END: z.coerce.number().int().min(1025).max(65535).default(39999),
+  BUILD_TIMEOUT_MS: z.coerce.number().int().min(5000).max(900000).default(300_000),
+  GIT_TIMEOUT_MS: z.coerce.number().int().min(5000).max(180000).default(60_000),
+  HEALTHCHECK_TIMEOUT_MS: z.coerce.number().int().min(2000).max(180000).default(30_000),
+  CONTAINER_MEMORY_LIMIT: z.string().default('512m'),
+  CONTAINER_CPU_LIMIT: z.string().default('0.5'),
+  CONTAINER_PIDS_LIMIT: z.coerce.number().int().min(16).max(1024).default(128),
+  PROXY_BASE_URL: z.string().default('http://localhost:4000'),
+  ALLOW_LOCAL_REPOS: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
 });
 
 const parsed = envSchema.safeParse(process.env);
