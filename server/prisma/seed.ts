@@ -173,11 +173,23 @@ async function seed() {
       },
     ];
 
-    for (const d of deploymentSeeds) {
+    for (const [idx, d] of deploymentSeeds.entries()) {
       const p = projects[d.projectIdx];
-      await prisma.deployment.create({
+      const image = await prisma.dockerImage.create({
         data: {
           projectId: p.id,
+          imageName: `deployzen/${p.slug}`,
+          imageTag: d.commitHash,
+          digest: `sha256:${d.commitHash.padEnd(16, '0')}`,
+          sizeBytes: 145_000_000 + idx * 12_000_000,
+          buildStatus: d.status === 'Failed' ? 'Failed' : d.status === 'Building' ? 'Building' : 'Ready',
+        },
+      });
+
+      const createdDep = await prisma.deployment.create({
+        data: {
+          projectId: p.id,
+          imageId: image.id,
           status: d.status,
           environment: d.environment,
           branch: p.branch,
@@ -186,37 +198,90 @@ async function seed() {
           trigger: d.environment === 'preview' ? 'PR Preview' : 'Git Push',
           author: user.name,
           buildDuration: d.buildDuration,
-          deploymentUrl: `https://${p.slug}.deployzen.app`,
+          deploymentUrl: `/apps/${p.slug}`,
           errorSummary: d.errorSummary ?? null,
+          errorMessage: d.errorSummary ?? null,
+          failingStage: d.status === 'Failed' ? 'DockerBuild' : null,
+          startedAt: new Date(now - d.daysAgo * dayMs - d.buildDuration * 1000),
+          completedAt: d.status === 'Building' ? null : new Date(now - d.daysAgo * dayMs),
           createdAt: new Date(now - d.daysAgo * dayMs),
           logs: [
             {
               id: `seed-${d.commitHash}-1`,
               timestamp: '19:41:02.104',
-              stage: 'Clone',
+              stage: 'SourceRetrieval',
               level: 'cmd',
               message: `$ git clone --depth=1 --branch ${p.branch} ${p.repositoryUrl}`,
             },
             {
               id: `seed-${d.commitHash}-2`,
               timestamp: '19:41:05.291',
-              stage: 'Install',
+              stage: 'DockerBuild',
               level: 'success',
-              message: 'Dependencies installed cleanly (cache hit: 94.2%)',
+              message: `Built image ${image.imageName}:${image.imageTag}`,
             },
             {
               id: `seed-${d.commitHash}-3`,
               timestamp: '19:41:28.342',
-              stage: 'Build',
+              stage: 'HealthCheck',
               level: d.status === 'Failed' ? 'error' : 'success',
               message:
                 d.status === 'Failed'
                   ? d.errorSummary || 'Build failed with exit code 1.'
-                  : `Compiled cleanly in ${d.buildDuration}s`,
+                  : `Health check passed in ${d.buildDuration}s`,
             },
           ],
         },
       });
+
+      await prisma.deploymentLog.createMany({
+        data: [
+          {
+            deploymentId: createdDep.id,
+            stage: 'SourceRetrieval',
+            level: 'cmd',
+            message: `$ git clone --depth=1 --branch ${p.branch} ${p.repositoryUrl}`,
+          },
+          {
+            deploymentId: createdDep.id,
+            stage: 'DockerBuild',
+            level: 'info',
+            message: `Building ${image.imageName}:${image.imageTag}...`,
+          },
+          {
+            deploymentId: createdDep.id,
+            stage: 'HealthCheck',
+            level: d.status === 'Failed' ? 'error' : 'success',
+            message:
+              d.status === 'Failed'
+                ? d.errorSummary || 'Build failed with exit code 1.'
+                : `Container healthy on / (${d.buildDuration}s)`,
+          },
+        ],
+      });
+
+      if (d.status === 'Success' && idx < 2) {
+        const hostPort = 31000 + idx;
+        const containerId = `dz_ctr_${d.commitHash}`;
+        await prisma.container.create({
+          data: {
+            deploymentId: createdDep.id,
+            containerId,
+            imageName: `${image.imageName}:${image.imageTag}`,
+            internalPort: 3000,
+            hostPort,
+            status: 'Running',
+            healthStatus: 'Healthy',
+            cpuPercent: Number((1.4 + idx * 0.8).toFixed(1)),
+            memoryUsageMb: 68 + idx * 24,
+            memoryLimitMb: 512,
+          },
+        });
+        await prisma.deployment.update({
+          where: { id: createdDep.id },
+          data: { containerId, internalPort: 3000 },
+        });
+      }
     }
   }
 

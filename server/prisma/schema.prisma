@@ -9,16 +9,46 @@ datasource db {
 
 enum DeploymentStatus {
   Queued
+  SourceRetrieval
+  Configuration
+  DockerBuild
+  ImageValidation
+  ContainerStartup
+  HealthCheck
   Building
   Deploying
   Success
   Failed
+  Canceled
 }
 
 enum EnvScope {
   development
   preview
   production
+}
+
+enum DockerBuildStatus {
+  Pending
+  Building
+  Ready
+  Failed
+}
+
+enum ContainerRuntimeStatus {
+  Created
+  Running
+  Stopped
+  Exited
+  Removing
+  Failed
+}
+
+enum ContainerHealthStatus {
+  Unknown
+  Starting
+  Healthy
+  Unhealthy
 }
 
 model User {
@@ -43,25 +73,29 @@ model User {
 }
 
 model Project {
-  id            String                @id @default(cuid())
-  name          String                @db.VarChar(120)
-  slug          String                @db.VarChar(140)
-  description   String                @default("") @db.Text
-  framework     String                @db.VarChar(40)
-  repositoryUrl String                @db.VarChar(500)
-  branch        String                @default("main") @db.VarChar(120)
-  region        String                @default("us-east-1") @db.VarChar(40)
-  buildCommand  String                @default("npm run build") @db.VarChar(255)
-  outputDir     String                @default("dist") @db.VarChar(120)
-  autoDeploy    Boolean               @default(true)
-  userId        String
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
+  id              String                @id @default(cuid())
+  name            String                @db.VarChar(120)
+  slug            String                @db.VarChar(140)
+  description     String                @default("") @db.Text
+  framework       String                @db.VarChar(40)
+  repositoryUrl   String                @db.VarChar(500)
+  branch          String                @default("main") @db.VarChar(120)
+  region          String                @default("us-east-1") @db.VarChar(40)
+  buildCommand    String                @default("npm run build") @db.VarChar(255)
+  startCommand    String                @default("npm start") @db.VarChar(255)
+  outputDir       String                @default("dist") @db.VarChar(120)
+  dockerfilePath  String                @default("Dockerfile") @db.VarChar(255)
+  healthCheckPath String                @default("/") @db.VarChar(255)
+  autoDeploy      Boolean               @default(true)
+  userId          String
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
-  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  deployments   Deployment[]
-  envVariables  EnvironmentVariable[]
-  activities    Activity[]
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deployments     Deployment[]
+  dockerImages    DockerImage[]
+  envVariables    EnvironmentVariable[]
+  activities      Activity[]
 
   @@unique([userId, slug])
   @@index([userId, createdAt(sort: Desc)])
@@ -69,29 +103,97 @@ model Project {
   @@map("projects")
 }
 
-model Deployment {
-  id            String           @id @default(cuid())
-  projectId     String
-  status        DeploymentStatus @default(Queued)
-  environment   EnvScope         @default(production)
-  branch        String           @default("main") @db.VarChar(120)
-  commitHash    String           @db.VarChar(64)
-  commitMessage String           @db.VarChar(500)
-  trigger       String           @default("Manual") @db.VarChar(40)
-  author        String           @default("DeployZen User") @db.VarChar(120)
-  buildDuration Int              @default(0) // seconds
-  deploymentUrl String?          @db.VarChar(500)
-  errorSummary  String?          @db.Text
-  logs          Json             @default("[]")
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+model DockerImage {
+  id             String            @id @default(cuid())
+  projectId      String
+  imageName      String            @db.VarChar(255)
+  imageTag       String            @db.VarChar(128)
+  digest         String?           @db.VarChar(128)
+  sizeBytes      Int               @default(0)
+  buildStatus    DockerBuildStatus @default(Pending)
+  dockerfileUsed String?           @db.Text
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
 
-  project       Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  deployments    Deployment[]
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([imageName, imageTag])
+  @@map("docker_images")
+}
+
+model Deployment {
+  id              String           @id @default(cuid())
+  projectId       String
+  imageId         String?
+  containerId     String?          @db.VarChar(128)
+  status          DeploymentStatus @default(Queued)
+  environment     EnvScope         @default(production)
+  branch          String           @default("main") @db.VarChar(120)
+  commitHash      String           @db.VarChar(64)
+  commitMessage   String           @db.VarChar(500)
+  trigger         String           @default("Manual") @db.VarChar(40)
+  author          String           @default("DeployZen User") @db.VarChar(120)
+  buildDuration   Int              @default(0) // seconds
+  internalPort    Int?
+  healthCheckPath String           @default("/") @db.VarChar(255)
+  deploymentUrl   String?          @db.VarChar(500)
+  failingStage    String?          @db.VarChar(80)
+  errorMessage    String?          @db.Text
+  errorSummary    String?          @db.Text
+  logs            Json             @default("[]")
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dockerImage     DockerImage?     @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  container       Container?
+  deploymentLogs  DeploymentLog[]
 
   @@index([projectId, createdAt(sort: Desc)])
   @@index([status])
+  @@index([imageId])
   @@index([createdAt(sort: Desc)])
   @@map("deployments")
+}
+
+model DeploymentLog {
+  id           String     @id @default(cuid())
+  deploymentId String
+  stage        String     @db.VarChar(60)
+  level        String     @default("info") @db.VarChar(20)
+  message      String     @db.Text
+  timestamp    DateTime   @default(now())
+
+  deployment   Deployment @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@index([deploymentId, timestamp(sort: Asc)])
+  @@map("deployment_logs")
+}
+
+model Container {
+  id            String                 @id @default(cuid())
+  deploymentId  String                 @unique
+  containerId   String                 @unique @db.VarChar(128)
+  imageName     String                 @db.VarChar(255)
+  internalPort  Int                    @default(3000)
+  hostPort      Int                    @unique
+  status        ContainerRuntimeStatus @default(Created)
+  healthStatus  ContainerHealthStatus  @default(Unknown)
+  cpuPercent    Float                  @default(0)
+  memoryUsageMb Float                  @default(0)
+  memoryLimitMb Float                  @default(512)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  deployment    Deployment             @relation(fields: [deploymentId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([healthStatus])
+  @@map("containers")
 }
 
 model EnvironmentVariable {
