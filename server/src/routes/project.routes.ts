@@ -24,6 +24,7 @@ router.use(requireAuth);
 router.get('/', validate(listProjectsQuerySchema), projectController.list);
 router.post('/', validate(createProjectSchema), projectController.create);
 router.get('/:id', validate(projectIdParamSchema), projectController.getById);
+router.get('/:id/images', validate(projectIdParamSchema), projectController.listImages);
 router.put('/:id', validate(updateProjectSchema), projectController.update);
 router.delete('/:id', validate(projectIdParamSchema), projectController.remove);
 

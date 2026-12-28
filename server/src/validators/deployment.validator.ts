@@ -1,6 +1,20 @@
 import { z } from 'zod';
 
-export const DEPLOYMENT_STATUSES = ['Queued', 'Building', 'Deploying', 'Success', 'Failed'] as const;
+export const DEPLOYMENT_STATUSES = [
+  'Queued',
+  'SourceRetrieval',
+  'Configuration',
+  'DockerBuild',
+  'ImageValidation',
+  'ContainerStartup',
+  'HealthCheck',
+  'Building',
+  'Deploying',
+  'Success',
+  'Failed',
+  'Canceled',
+] as const;
+
 export const ENV_SCOPES = ['development', 'preview', 'production'] as const;
 
 export const createDeploymentSchema = z.object({
@@ -10,10 +24,12 @@ export const createDeploymentSchema = z.object({
     branch: z.string().trim().min(1).max(120).optional(),
     commitHash: z.string().trim().min(4).max(64).optional(),
     commitMessage: z.string().trim().min(1).max(500).optional(),
+    healthCheckPath: z.string().trim().min(1).max(255).optional(),
     trigger: z
       .enum(['Git Push', 'Manual', 'PR Preview', 'Rollback', 'API'])
       .optional()
       .default('Manual'),
+    runEngine: z.boolean().optional(),
     simulate: z.boolean().optional(),
     simulateOutcome: z.enum(['Success', 'Failed']).optional(),
   }),
@@ -26,7 +42,7 @@ export const updateDeploymentStatusSchema = z.object({
   body: z.object({
     status: z.enum(DEPLOYMENT_STATUSES),
     buildDuration: z.number().int().min(0).max(86400).optional(),
-    deploymentUrl: z.string().trim().url().max(500).nullable().optional(),
+    deploymentUrl: z.string().trim().max(500).nullable().optional(),
     errorSummary: z.string().trim().max(1000).nullable().optional(),
   }),
 });

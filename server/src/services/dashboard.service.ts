@@ -38,9 +38,18 @@ export async function getDashboardStats(userId: string, days = 14) {
   const totalDeployments = deployments.length;
   const successfulDeployments = deployments.filter((d) => d.status === 'Success').length;
   const failedDeployments = deployments.filter((d) => d.status === 'Failed').length;
-  const activeDeployments = deployments.filter(
-    (d) => d.status === 'Queued' || d.status === 'Building' || d.status === 'Deploying'
-  ).length;
+  const activeStatuses = new Set([
+    'Queued',
+    'SourceRetrieval',
+    'Configuration',
+    'DockerBuild',
+    'ImageValidation',
+    'ContainerStartup',
+    'HealthCheck',
+    'Building',
+    'Deploying',
+  ]);
+  const activeDeployments = deployments.filter((d) => activeStatuses.has(d.status)).length;
   const finishedCount = successfulDeployments + failedDeployments;
   const successRate =
     finishedCount > 0 ? Number(((successfulDeployments / finishedCount) * 100).toFixed(1)) : 100;
@@ -105,8 +114,20 @@ export async function getDashboardStats(userId: string, days = 14) {
   // Status breakdown
   const statusBreakdown = {
     Queued: deployments.filter((d) => d.status === 'Queued').length,
-    Building: deployments.filter((d) => d.status === 'Building').length,
-    Deploying: deployments.filter((d) => d.status === 'Deploying').length,
+    Building: deployments.filter(
+      (d) =>
+        d.status === 'Building' ||
+        d.status === 'SourceRetrieval' ||
+        d.status === 'Configuration' ||
+        d.status === 'DockerBuild' ||
+        d.status === 'ImageValidation'
+    ).length,
+    Deploying: deployments.filter(
+      (d) =>
+        d.status === 'Deploying' ||
+        d.status === 'ContainerStartup' ||
+        d.status === 'HealthCheck'
+    ).length,
     Success: successfulDeployments,
     Failed: failedDeployments,
   };

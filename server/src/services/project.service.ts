@@ -11,7 +11,10 @@ interface CreateProjectInput {
   branch?: string;
   region?: string;
   buildCommand?: string;
+  startCommand?: string;
   outputDir?: string;
+  dockerfilePath?: string;
+  healthCheckPath?: string;
   autoDeploy?: boolean;
 }
 
@@ -23,7 +26,10 @@ interface UpdateProjectInput {
   branch?: string;
   region?: string;
   buildCommand?: string;
+  startCommand?: string;
   outputDir?: string;
+  dockerfilePath?: string;
+  healthCheckPath?: string;
   autoDeploy?: boolean;
 }
 
@@ -139,10 +145,43 @@ export async function getProjectById(userId: string, projectId: string) {
           author: true,
           buildDuration: true,
           deploymentUrl: true,
+          failingStage: true,
+          errorMessage: true,
           errorSummary: true,
+          containerId: true,
+          imageId: true,
           createdAt: true,
           updatedAt: true,
+          dockerImage: {
+            select: {
+              id: true,
+              imageName: true,
+              imageTag: true,
+              sizeBytes: true,
+              buildStatus: true,
+              createdAt: true,
+            },
+          },
+          container: {
+            select: {
+              id: true,
+              containerId: true,
+              imageName: true,
+              status: true,
+              healthStatus: true,
+              internalPort: true,
+              hostPort: true,
+              cpuPercent: true,
+              memoryUsageMb: true,
+              memoryLimitMb: true,
+              createdAt: true,
+            },
+          },
         },
+      },
+      dockerImages: {
+        orderBy: { createdAt: 'desc' },
+        take: 15,
       },
       _count: {
         select: { deployments: true, envVariables: true },
@@ -185,7 +224,10 @@ export async function createProject(userId: string, input: CreateProjectInput) {
       branch: input.branch ?? 'main',
       region: input.region ?? 'us-east-1',
       buildCommand: input.buildCommand ?? 'npm run build',
+      startCommand: input.startCommand ?? 'npm start',
       outputDir: input.outputDir ?? 'dist',
+      dockerfilePath: input.dockerfilePath ?? 'Dockerfile',
+      healthCheckPath: input.healthCheckPath ?? '/',
       autoDeploy: input.autoDeploy ?? true,
     },
     include: {

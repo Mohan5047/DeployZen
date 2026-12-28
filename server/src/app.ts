@@ -6,6 +6,7 @@ import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import { apiRateLimiter } from './middleware/rateLimit.middleware';
 import apiRoutes from './routes/index.routes';
+import { reverseProxyHandler } from './services/proxy.service';
 import { logger } from './utils/logger';
 
 export function createApp() {
@@ -49,6 +50,10 @@ export function createApp() {
 
   // Rate limit all API endpoints
   app.use('/api', apiRateLimiter, apiRoutes);
+
+  // Reverse proxy routing to deployed application containers (never expose raw host ports)
+  app.all('/apps/:slug', reverseProxyHandler);
+  app.all('/apps/:slug/*rest', reverseProxyHandler);
 
   // 404 & global error handling
   app.use(notFoundHandler);

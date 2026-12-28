@@ -28,3 +28,17 @@ export const authRateLimiter = rateLimit({
   },
   skip: () => env.isTest,
 });
+
+export const deployRateLimiter = rateLimit({
+  windowMs: env.RATE_LIMIT_WINDOW_MS,
+  max: env.DEPLOY_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'DEPLOY_RATE_LIMITED',
+      message: 'Too many deployment triggers in a short window. Please wait before deploying again.',
+    },
+  },
+  skip: () => env.isTest,
+});

@@ -38,6 +38,15 @@ function extractToken(req: Request): string | null {
   if (typeof cookieToken === 'string' && cookieToken.length > 0) {
     return cookieToken;
   }
+  // EventSource cannot send custom Authorization headers for SSE endpoints
+  if (
+    req.method === 'GET' &&
+    req.path.endsWith('/logs/stream') &&
+    typeof req.query.token === 'string' &&
+    req.query.token.length > 0
+  ) {
+    return req.query.token;
+  }
   return null;
 }
 

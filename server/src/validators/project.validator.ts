@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
-const FRAMEWORKS = ['Next.js', 'React', 'Vite', 'Node.js', 'FastAPI', 'Go', 'Docker', 'Astro'] as const;
+const FRAMEWORKS = [
+  'Next.js',
+  'React',
+  'Vite',
+  'Express',
+  'Node.js',
+  'Static',
+  'FastAPI',
+  'Go',
+  'Docker',
+  'Astro',
+] as const;
 
 export const createProjectSchema = z.object({
   body: z.object({
@@ -15,7 +26,10 @@ export const createProjectSchema = z.object({
     branch: z.string().trim().min(1).max(120).optional().default('main'),
     region: z.string().trim().min(2).max(40).optional().default('us-east-1'),
     buildCommand: z.string().trim().min(1).max(255).optional().default('npm run build'),
+    startCommand: z.string().trim().min(1).max(255).optional().default('npm start'),
     outputDir: z.string().trim().min(1).max(120).optional().default('dist'),
+    dockerfilePath: z.string().trim().min(1).max(255).optional().default('Dockerfile'),
+    healthCheckPath: z.string().trim().min(1).max(255).optional().default('/'),
     autoDeploy: z.boolean().optional().default(true),
   }),
 });
@@ -33,7 +47,10 @@ export const updateProjectSchema = z.object({
       branch: z.string().trim().min(1).max(120).optional(),
       region: z.string().trim().min(2).max(40).optional(),
       buildCommand: z.string().trim().min(1).max(255).optional(),
+      startCommand: z.string().trim().min(1).max(255).optional(),
       outputDir: z.string().trim().min(1).max(120).optional(),
+      dockerfilePath: z.string().trim().min(1).max(255).optional(),
+      healthCheckPath: z.string().trim().min(1).max(255).optional(),
       autoDeploy: z.boolean().optional(),
     })
     .refine((data) => Object.keys(data).length > 0, {
