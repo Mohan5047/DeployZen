@@ -48,10 +48,8 @@ export async function reverseProxyHandler(req: Request, res: Response, _next: Ne
     });
   }
 
-  // Strip /apps/:slug prefix cleanly
-  const prefix = `/apps/${req.params.slug}`;
-  const rawSuffix = req.originalUrl.slice(prefix.length) || '/';
-  const targetPath = rawSuffix.startsWith('/') ? rawSuffix : `/${rawSuffix}`;
+  // Express app.use('/apps/:slug', ...) automatically strips the /apps/:slug prefix in req.url
+  const targetPath = req.url && req.url.startsWith('/') ? req.url : `/${req.url || ''}`;
 
   const headers: Record<string, string | string[] | undefined> = {
     ...req.headers,

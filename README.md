@@ -1,9 +1,10 @@
-# DeployZen — Cloud Deployment Platform (Phase 1 + Phase 2 Full-Stack)
+# DeployZen — Cloud Deployment Platform (Phase 1 + 2 + 3)
 
-A modern, full-stack cloud deployment & CI/CD management platform built with:
+A full-stack Docker-powered cloud deployment & CI/CD management platform built with:
 
 - **Frontend (`src/`)**: React, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Recharts, Lucide Icons, React Router DOM
-- **Backend (`server/`)**: Node.js, Express.js, TypeScript, PostgreSQL, Prisma ORM, JWT Authentication, bcrypt, Zod Validation, AES-256-GCM Secret Encryption
+- **Backend & Deployment Engine (`server/`)**: Node.js, Express.js, TypeScript, PostgreSQL, Prisma ORM, JWT Authentication, bcrypt, Zod, AES-256-GCM Encryption, Server-Sent Events (SSE)
+- **DevOps & Containerization**: Docker, Docker Compose, Nginx reverse proxy, Git repository cloning, automatic framework detection, multi-stage Docker builds, HTTP health monitoring
 
 ---
 
@@ -11,184 +12,135 @@ A modern, full-stack cloud deployment & CI/CD management platform built with:
 
 ```text
 e:\DeployZen\
-├── src/                                  # Phase 1 Frontend (now integrated with real APIs)
-│   ├── components/auth/ProtectedRoute.tsx
-│   ├── components/layout/                # AppShell, Sidebar (+ Sign Out), Topbar, CommandPalette
-│   ├── components/modals/                # CreateProjectModal (API-backed)
-│   ├── context/
-│   │   ├── AuthContext.tsx               # JWT session, login/register/logout, 401 expiration handling
-│   │   ├── AppContext.tsx                # Live API sync, polling for active deploys, CRUD actions
-│   │   └── ToastContext.tsx
-│   ├── services/
-│   │   ├── apiClient.ts                  # Centralized Fetch client with Bearer token & error class
-│   │   └── api.ts                        # Typed REST API wrappers
-│   └── pages/                            # Landing, Login, Register, Dashboard, Projects, Deployments, Build Logs, Analytics, Env Vars, Settings
-├── server/                               # Phase 2 Backend API
-│   ├── prisma/
-│   │   ├── schema.prisma                 # User, Project, Deployment, EnvironmentVariable, Activity
-│   │   └── seed.ts                       # Demo workspace seed script
-│   ├── src/
-│   │   ├── config/                       # Zod-validated env config & Prisma singleton
-│   │   ├── controllers/                  # auth, project, deployment, env, dashboard
-│   │   ├── middleware/                   # requireAuth, Zod validate, rate limits, global error handler
-│   │   ├── routes/                       # Express routers mounted under /api
-│   │   ├── services/                     # Business logic + simulated deployment lifecycle
-│   │   ├── validators/                   # Zod request schemas
-│   │   ├── utils/                        # jwt, bcrypt password, AES-256-GCM crypto, safe logger, errors
-│   │   ├── app.ts
-│   │   └── server.ts
-│   ├── tests/api.test.ts                 # Integration tests (auth, RBAC isolation, CRUD, encryption, stats)
-│   ├── docs/DeployZen.postman_collection.json
-│   ├── .env.example
-│   ├── package.json
-│   └── tsconfig.json
-├── .env.example
-└── vite.config.ts                        # Proxies /api -> http://localhost:4000 during dev
+├── Dockerfile                            # Multi-stage frontend production build (Nginx unprivileged)
+├── docker-compose.yml                    # Full stack: Postgres + Backend Engine + Frontend + Nginx Proxy
+├── infra/nginx/
+│   ├── default.conf                      # Reverse proxy (/ -> frontend, /api -> backend + SSE, /apps -> containers)
+│   └── frontend.conf                     # SPA fallback config
+├── src/                                  # React Frontend (Auth, Dashboard, Projects, Deployments, SSE Logs, Env, Settings)
+└── server/
+    ├── Dockerfile                        # Multi-stage Backend + Prisma + Git + Docker CLI
+    ├── prisma/
+    │   ├── schema.prisma                 # User, Project, DockerImage, Deployment, DeploymentLog, Container, EnvironmentVariable, Activity
+    │   ├── migrations/202612280001_phase3_docker_engine/migration.sql
+    │   └── seed.ts
+    ├── src/
+    │   ├── services/
+    │   │   ├── docker.service.ts         # Safe execFile/spawn Docker CLI driver (no shell injection, resource caps)
+    │   │   ├── repository.service.ts     # Git URL/ref validation, ls-remote inspection, isolated clone & cleanup
+    │   │   ├── framework.service.ts      # Auto-detect Vite, React, Next.js, Express, Static, Dockerfile + multi-stage generator
+    │   │   ├── deploymentEngine.service.ts # Queued -> SourceRetrieval -> Configuration -> DockerBuild -> ImageValidation -> ContainerStartup -> HealthCheck -> Success
+    │   │   ├── container.service.ts      # User-isolated container start/stop/restart/logs/remove
+    │   │   ├── portManager.service.ts    # Collision-free internal host port allocation
+    │   │   ├── health.service.ts         # Startup HTTP probe verification
+    │   │   ├── proxy.service.ts          # Internal reverse proxy (/apps/:slug)
+    │   │   └── logStream.service.ts      # SSE live stream bus + PostgreSQL log persistence + secret redaction
+    │   └── ...
+    └── tests/
+        ├── api.test.ts                   # Phase 2 Auth, CRUD, Encryption, Authorization, Analytics tests
+        └── phase3.test.ts                # Phase 3 Docker, Git clone, Framework detection, Engine, Health, Proxy, SSE tests
 ```
 
 ---
 
-## Quick Start
+## Deployment Lifecycle (Phase 3)
 
-### 1. Install Dependencies
-
-```bash
-# Frontend
-npm install
-
-# Backend
-npm --prefix server install
+```text
+Queued ──▶ SourceRetrieval ──▶ Configuration ──▶ DockerBuild ──▶ ImageValidation ──▶ ContainerStartup ──▶ HealthCheck ──▶ Success
+                                                                                                              │
+                                                  (Any failure records failingStage, cleans up resources) ◀───┘
 ```
 
-### 2. Configure Environment Variables
-
-Copy `server/.env.example` to `server/.env` and set your PostgreSQL credentials and strong secrets:
-
-```bash
-cp server/.env.example server/.env
-```
-
-Generate cryptographically strong secrets with Node:
-
-```bash
-# JWT_SECRET
-node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-
-# ENCRYPTION_KEY (exact 64 hex chars / 32 bytes for AES-256-GCM)
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Example `server/.env`:
-
-```env
-NODE_ENV=development
-PORT=4000
-DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/deployzen?schema=public"
-JWT_SECRET="your-generated-96-hex-char-secret"
-ENCRYPTION_KEY="your-generated-64-hex-char-key"
-CORS_ORIGIN="http://localhost:5173,http://127.0.0.1:5173"
-COOKIE_SECURE=false
-SIMULATE_DEPLOYMENTS=true
-```
-
-### 3. Set Up PostgreSQL & Run Prisma Migrations
-
-Create the `deployzen` database in PostgreSQL (via pgAdmin or `psql`):
-
-```sql
-CREATE DATABASE deployzen;
-```
-
-Then generate the Prisma client, apply migrations, and optionally seed realistic demo data:
-
-```bash
-cd server
-npm run prisma:generate
-npm run prisma:migrate -- --name init
-npm run prisma:seed
-```
-
-Seeded demo login (optional):
-- **Email**: `mohan@deployzen.io`
-- **Password**: `DeployZen!2026`
-
-### 4. Run Backend & Frontend Together
-
-Open two terminals from `e:\DeployZen`:
-
-```bash
-# Terminal 1 — Backend API (http://localhost:4000)
-npm --prefix server run dev
-
-# Terminal 2 — Frontend App (http://localhost:5173)
-npm run dev
-```
-
-Vite automatically proxies `/api/*` requests to `http://localhost:4000`.
+### Security Controls
+- Repository URLs and branch/commit refs are strictly validated against allowlists (`execFile` without shells; SSRF hosts blocked).
+- Containers run without `--privileged`, with `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--pids-limit=128`, `--memory=512m`, `--cpus=0.5`.
+- Host ports are bound strictly on `127.0.0.1` and exposed to users only via the reverse proxy (`/apps/:slug`).
+- Decrypted environment variables are injected via `0600` temp env-files (deleted immediately after container startup) and automatically scrubbed (`[REDACTED_SECRET]`) from all build logs.
+- All project, container, image, deployment, and SSE log routes enforce user ownership.
 
 ---
 
-## REST API Endpoints
+## Local Setup & Commands
 
-### Health
-- `GET /api/health`
+### Option A: Local Development (Frontend + Backend)
 
-### Authentication (rate-limited)
-- `POST /api/auth/register` — create account (`name`, `email`, `password`)
-- `POST /api/auth/login` — authenticate and return JWT + HttpOnly cookie
-- `POST /api/auth/logout` — clear auth cookie
-- `GET /api/auth/me` — get current user profile *(protected)*
-- `PUT /api/auth/me` — update profile fields *(protected)*
+1. **Install dependencies**:
+   ```bash
+   npm install
+   npm --prefix server install
+   ```
 
-### Projects *(protected, user-isolated)*
-- `GET /api/projects` — list with optional `?search=&framework=&region=&sort=`
-- `POST /api/projects` — create project
-- `GET /api/projects/:id` — get project details & stats
-- `PUT /api/projects/:id` — update project
-- `DELETE /api/projects/:id` — delete project (cascades deployments & env vars)
+2. **Configure `server/.env`**:
+   ```bash
+   cp server/.env.example server/.env
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"   # JWT_SECRET
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # ENCRYPTION_KEY (64 hex chars)
+   ```
+   Set `DATABASE_URL` in `server/.env`:
+   ```env
+   DATABASE_URL="postgresql://postgres:YOUR_PASSWORD@localhost:5432/deployzen?schema=public"
+   ```
 
-### Deployments *(protected, user-isolated)*
-- `GET /api/deployments` — list with optional `?projectId=&status=&environment=&search=&limit=`
-- `POST /api/deployments` — create deployment record (triggers simulated `Queued → Building → Deploying → Success` lifecycle when `SIMULATE_DEPLOYMENTS=true`)
-- `GET /api/deployments/:id` — deployment details & logs
-- `PATCH /api/deployments/:id/status` (and `PUT`) — update deployment lifecycle status
+3. **Run PostgreSQL migrations & optional demo seed**:
+   ```bash
+   cd server
+   npm run prisma:generate
+   npm run prisma:migrate:deploy
+   npm run prisma:seed
+   ```
+   *(If initializing from a fresh database in dev, you can also run `npm run prisma:migrate -- --name phase3_docker_engine`.)*
 
-### Environment Variables *(protected, AES-256-GCM encrypted at rest)*
-- `GET /api/projects/:id/env` — list variables (sensitive values masked)
-- `POST /api/projects/:id/env` — add encrypted variable
-- `PUT /api/projects/:id/env/:envId` — update variable
-- `DELETE /api/projects/:id/env/:envId` — delete variable
-- `GET /api/projects/:id/env/:envId/reveal` — explicitly decrypt a secret for its owner
+4. **Start Backend & Frontend**:
+   ```bash
+   # Terminal 1 (http://localhost:4000)
+   npm --prefix server run dev
 
-### Dashboard & Activity *(protected)*
-- `GET /api/dashboard/stats?days=14` — totals, success rate, avg build time, trend series, region & status breakdowns
-- `GET /api/activity?limit=30` — recent user activity feed
+   # Terminal 2 (http://localhost:5173, proxies /api and /apps -> :4000)
+   npm run dev
+   ```
+
+### Option B: Full Docker Compose Stack
+
+```bash
+# Start PostgreSQL, Backend Deployment Engine, Frontend, and Nginx Reverse Proxy on port 8080
+docker compose up --build -d
+
+# View logs
+docker compose logs -f backend proxy
+```
+Open `http://localhost:8080` in your browser.
 
 ---
 
-## Testing
+## Phase 3 REST & SSE Endpoints
 
-### Automated Backend Integration Tests
-Runs against the real Express app (`createApp()`) with an isolated in-memory Prisma double so tests execute deterministically without mutating PostgreSQL:
+- **Docker Engine**: `GET /api/docker/status`, `GET /api/docker/info`
+- **Repository Inspector**: `POST /api/repositories/inspect`
+- **Deployments & SSE**: `POST /api/deployments/:id/cancel`, `GET /api/deployments/:id/logs`, `GET /api/deployments/:id/logs/stream`
+- **Docker Images**: `GET /api/projects/:id/images`
+- **Containers**: `GET /api/containers`, `GET /api/containers/:id`, `POST /api/containers/:id/start`, `POST /api/containers/:id/stop`, `POST /api/containers/:id/restart`, `GET /api/containers/:id/logs`, `DELETE /api/containers/:id`
+- **Reverse Proxy**: `ALL /apps/:slug` and `/apps/:slug/*`
+
+---
+
+## Testing Commands
 
 ```bash
+# Run Phase 2 + Phase 3 automated test suites
 npm --prefix server test
-```
 
-### Postman Collection
-Import [server/docs/DeployZen.postman_collection.json](server/docs/DeployZen.postman_collection.json) into Postman. The `POST Register` / `POST Login` requests automatically store the returned JWT into the `{{token}}` collection variable for all subsequent requests.
-
----
-
-## Production Build Commands
-
-```bash
-# Backend build
+# Type-check & build backend
 npm --prefix server run build
 
-# Frontend build
+# Type-check & build frontend
 npm run build
 ```
 
-## Note on Original Placeholder Files
-The repository initially included 0-byte placeholder files (`frontend`, `backend`, `Dockerfile`, `docker-compose.yml`, `.github/workflows`), which were left untouched. The frontend lives at the repository root and the backend lives in `server/`.
+---
+
+## Troubleshooting
+
+- **Docker Offline Warning in Dashboard**: Ensure Docker Desktop (Windows/macOS) or `dockerd` (Linux) is running and your user has permission to access the Docker socket (`docker info`).
+- **Port Conflicts on Host**: Adjust `PORT_RANGE_START` and `PORT_RANGE_END` in `server/.env` (default `31000-39999`).
+- **Repository Clone Failures**: Ensure `git` is installed on PATH and HTTPS repositories are reachable (or set `ALLOW_LOCAL_REPOS=true` in `server/.env` for local test repos).
+- **503 Service Unavailable on `/apps/:slug`**: The project's container is stopped or failed its health check. Start or restart the container from the Project Details page.

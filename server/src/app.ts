@@ -52,8 +52,7 @@ export function createApp() {
   app.use('/api', apiRateLimiter, apiRoutes);
 
   // Reverse proxy routing to deployed application containers (never expose raw host ports)
-  app.all('/apps/:slug', reverseProxyHandler);
-  app.all('/apps/:slug/*rest', reverseProxyHandler);
+  app.use('/apps/:slug', reverseProxyHandler);
 
   // 404 & global error handling
   app.use(notFoundHandler);

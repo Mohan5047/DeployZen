@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deployzen-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deployzen_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-deployzen}
+    volumes:
+      - deployzen_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-deployzen}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - deployzen_internal
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: deployzen-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-deployzen_dev_password}@postgres:5432/${POSTGRES_DB:-deployzen}?schema=public
+      JWT_SECRET: ${JWT_SECRET:-replace-with-strong-96-char-random-hex-secret-in-production-env}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080,http://localhost:5173}
+      COOKIE_SECURE: "false"
+      DEPLOYMENT_MODE: docker
+      PROXY_BASE_URL: ${PROXY_BASE_URL:-http://localhost:8080}
+      PORT_RANGE_START: 31000
+      PORT_RANGE_END: 31999
+      CONTAINER_MEMORY_LIMIT: 512m
+      CONTAINER_CPU_LIMIT: "0.5"
+    volumes:
+      # Mount Docker socket so DeployZen can build & run isolated project containers
+      - /var/run/docker.sock:/var/run/docker.sock
+      - deployzen_build_tmp:/tmp/deployzen-builds
+    networks:
+      - deployzen_internal
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: deployzen-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - deployzen_internal
+
+  proxy:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    container_name: deployzen-proxy
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - deployzen_internal
+
+volumes:
+  deployzen_pg_data:
+  deployzen_build_tmp:
+
+networks:
+  deployzen_internal:
+    driver: bridge
