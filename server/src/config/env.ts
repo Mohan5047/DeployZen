@@ -43,10 +43,18 @@ const envSchema = z.object({
   CONTAINER_CPU_LIMIT: z.string().default('0.5'),
   CONTAINER_PIDS_LIMIT: z.coerce.number().int().min(16).max(1024).default(128),
   PROXY_BASE_URL: z.string().default('http://localhost:4000'),
+  FRONTEND_URL: z.string().default('http://localhost:5173'),
   ALLOW_LOCAL_REPOS: z
     .string()
     .optional()
     .transform((v) => v === 'true'),
+  GITHUB_CLIENT_ID: z.string().optional().default(''),
+  GITHUB_CLIENT_SECRET: z.string().optional().default(''),
+  GITHUB_CALLBACK_URL: z.string().default('http://localhost:4000/api/github/callback'),
+  GITHUB_OAUTH_SCOPES: z.string().default('read:user,repo'),
+  GITHUB_WEBHOOK_SECRET: z.string().optional().default(''),
+  PIPELINE_TIMEOUT_MS: z.coerce.number().int().min(10000).max(900000).default(420_000),
+  COMMAND_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300000).default(120_000),
 });
 
 const parsed = envSchema.safeParse(process.env);

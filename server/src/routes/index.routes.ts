@@ -4,6 +4,7 @@ import containerRoutes from './container.routes';
 import dashboardRoutes from './dashboard.routes';
 import deploymentRoutes from './deployment.routes';
 import dockerRoutes from './docker.routes';
+import githubRoutes from './github.routes';
 import projectRoutes from './project.routes';
 import repositoryRoutes from './repository.routes';
 
@@ -18,6 +19,7 @@ router.get('/health', (_req, res) => {
 });
 
 router.use('/auth', authRoutes);
+router.use('/github', githubRoutes);
 router.use('/projects', projectRoutes);
 router.use('/deployments', deploymentRoutes);
 router.use('/containers', containerRoutes);
