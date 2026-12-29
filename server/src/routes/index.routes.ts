@@ -5,8 +5,10 @@ import dashboardRoutes from './dashboard.routes';
 import deploymentRoutes from './deployment.routes';
 import dockerRoutes from './docker.routes';
 import githubRoutes from './github.routes';
+import pipelineRoutes from './pipeline.routes';
 import projectRoutes from './project.routes';
 import repositoryRoutes from './repository.routes';
+import webhookRoutes from './webhook.routes';
 
 const router = Router();
 
@@ -20,6 +22,8 @@ router.get('/health', (_req, res) => {
 
 router.use('/auth', authRoutes);
 router.use('/github', githubRoutes);
+router.use('/pipelines', pipelineRoutes);
+router.use('/webhooks', webhookRoutes);
 router.use('/projects', projectRoutes);
 router.use('/deployments', deploymentRoutes);
 router.use('/containers', containerRoutes);

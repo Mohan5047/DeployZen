@@ -1,0 +1,106 @@
+name: DeployZen CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: deployzen-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-test:
+    name: Build, Typecheck & Test
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ${{ secrets.CI_JWT_SECRET }}
+      ENCRYPTION_KEY: ${{ secrets.CI_ENCRYPTION_KEY }}
+      GITHUB_WEBHOOK_SECRET: ${{ secrets.DEPLOYZEN_WEBHOOK_SECRET }}
+    steps:
+      - name: Source Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Install Backend Dependencies
+        run: npm --prefix server ci
+
+      - name: Generate Prisma Client
+        run: npx --prefix server prisma generate
+
+      - name: Frontend Typecheck & Production Build
+        run: npm run build
+
+      - name: Backend Typecheck & Production Build
+        run: npm --prefix server run build
+
+      - name: Run Backend Test Suite
+        env:
+          DATABASE_URL: ${{ secrets.CI_DATABASE_URL }}
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm --prefix server test
+          else
+            echo "Skipping DB-backed tests because CI_DATABASE_URL secret is not configured."
+          fi
+
+  docker-build-validation:
+    name: Docker Image Build & Validation
+    runs-on: ubuntu-latest
+    needs: validate-and-test
+    steps:
+      - name: Source Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & Validate Backend Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./server
+          file: ./server/Dockerfile
+          push: false
+          load: true
+          tags: deployzen-api:${{ github.sha }}
+
+      - name: Validate Compose Configuration
+        run: docker compose config -q
+
+  notify-deployzen:
+    name: Trigger DeployZen Deployment Engine
+    runs-on: ubuntu-latest
+    needs: [validate-and-test, docker-build-validation]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Dispatch Signed Webhook to DeployZen
+        if: secrets.DEPLOYZEN_WEBHOOK_URL != '' && secrets.DEPLOYZEN_WEBHOOK_SECRET != ''
+        env:
+          DEPLOYZEN_WEBHOOK_URL: ${{ secrets.DEPLOYZEN_WEBHOOK_URL }}
+          DEPLOYZEN_WEBHOOK_SECRET: ${{ secrets.DEPLOYZEN_WEBHOOK_SECRET }}
+        run: |
+          cat <<'EOF' > /tmp/payload.json
+          {"ref":"refs/heads/main","after":"${{ github.sha }}","repository":{"id":0,"name":"DeployZen","full_name":"${{ github.repository }}","html_url":"https://github.com/${{ github.repository }}","default_branch":"main","private":false},"head_commit":{"id":"${{ github.sha }}","message":"CI workflow trigger","author":{"name":"${{ github.actor }}"}}}
+          EOF
+          SIG="sha256=$(openssl dgst -sha256 -hmac "$DEPLOYZEN_WEBHOOK_SECRET" /tmp/payload.json | sed 's/^.* //')"
+          curl -fsS -X POST "$DEPLOYZEN_WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: push" \
+            -H "X-GitHub-Delivery: gha-${{ github.run_id }}-${{ github.run_attempt }}" \
+            -H "X-Hub-Signature-256: $SIG" \
+            --data-binary @/tmp/payload.json

@@ -9,6 +9,14 @@ import apiRoutes from './routes/index.routes';
 import { reverseProxyHandler } from './services/proxy.service';
 import { logger } from './utils/logger';
 
+declare global {
+  namespace Express {
+    interface Request {
+      rawBody?: Buffer;
+    }
+  }
+}
+
 export function createApp() {
   const app = express();
 
@@ -33,8 +41,15 @@ export function createApp() {
     })
   );
 
-  // Body & cookie parsing with sane size caps
-  app.use(express.json({ limit: '1mb' }));
+  // Body & cookie parsing with rawBody capture for GitHub HMAC-SHA256 webhook verification
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: false, limit: '1mb' }));
   app.use(cookieParser());
 
