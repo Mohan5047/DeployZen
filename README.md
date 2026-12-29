@@ -1,10 +1,10 @@
-# DeployZen — Cloud Deployment Platform (Phase 1 + 2 + 3)
+# DeployZen — Cloud Deployment & Automated CI/CD Platform (Phase 1–4)
 
-A full-stack Docker-powered cloud deployment & CI/CD management platform built with:
+A full-stack Docker-powered cloud deployment and automated GitHub CI/CD platform built with:
 
 - **Frontend (`src/`)**: React, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Recharts, Lucide Icons, React Router DOM
 - **Backend & Deployment Engine (`server/`)**: Node.js, Express.js, TypeScript, PostgreSQL, Prisma ORM, JWT Authentication, bcrypt, Zod, AES-256-GCM Encryption, Server-Sent Events (SSE)
-- **DevOps & Containerization**: Docker, Docker Compose, Nginx reverse proxy, Git repository cloning, automatic framework detection, multi-stage Docker builds, HTTP health monitoring
+- **DevOps, Docker & CI/CD**: GitHub OAuth & REST API, HMAC-SHA256 GitHub Webhooks, GitHub Actions workflows (`.github/workflows/deployzen-ci.yml`), 11-stage CI/CD pipeline runner, Docker & Docker Compose, Nginx reverse proxy, multi-stage builds, HTTP health monitoring
 
 ---
 
@@ -12,17 +12,20 @@ A full-stack Docker-powered cloud deployment & CI/CD management platform built w
 
 ```text
 e:\DeployZen\
+├── .github/workflows/deployzen-ci.yml    # Automated GitHub Actions CI/CD workflow
 ├── Dockerfile                            # Multi-stage frontend production build (Nginx unprivileged)
 ├── docker-compose.yml                    # Full stack: Postgres + Backend Engine + Frontend + Nginx Proxy
 ├── infra/nginx/
 │   ├── default.conf                      # Reverse proxy (/ -> frontend, /api -> backend + SSE, /apps -> containers)
 │   └── frontend.conf                     # SPA fallback config
-├── src/                                  # React Frontend (Auth, Dashboard, Projects, Deployments, SSE Logs, Env, Settings)
+├── src/                                  # React Frontend (Auth, Dashboard, Projects, Deployments, Pipelines, GitHub, SSE Logs, Env, Settings)
 └── server/
     ├── Dockerfile                        # Multi-stage Backend + Prisma + Git + Docker CLI
     ├── prisma/
-    │   ├── schema.prisma                 # User, Project, DockerImage, Deployment, DeploymentLog, Container, EnvironmentVariable, Activity
-    │   ├── migrations/202612280001_phase3_docker_engine/migration.sql
+    │   ├── schema.prisma                 # Users, Projects, DockerImages, Deployments, Containers, GitHubConnections, Repositories, Pipelines, Executions, Stages, Logs, WebhookEvents
+    │   ├── migrations/
+    │   │   ├── 202612280001_phase3_docker_engine/migration.sql
+    │   │   └── 202612290001_phase4_github_cicd/migration.sql
     │   └── seed.ts
     ├── src/
     │   ├── services/
@@ -30,15 +33,22 @@ e:\DeployZen\
     │   │   ├── repository.service.ts     # Git URL/ref validation, ls-remote inspection, isolated clone & cleanup
     │   │   ├── framework.service.ts      # Auto-detect Vite, React, Next.js, Express, Static, Dockerfile + multi-stage generator
     │   │   ├── deploymentEngine.service.ts # Queued -> SourceRetrieval -> Configuration -> DockerBuild -> ImageValidation -> ContainerStartup -> HealthCheck -> Success
+    │   │   ├── github.service.ts         # Signed OAuth state, encrypted tokens, repo search, branches/commits, auto-import
+    │   │   ├── webhook.service.ts        # HMAC-SHA256 signature verification, duplicate X-GitHub-Delivery prevention, push/PR dispatch
+    │   │   ├── actions.service.ts        # Secure GitHub Actions YAML generator (.github/workflows/deployzen-ci.yml)
+    │   │   ├── pipelineEngine.service.ts # 11-stage CI/CD pipeline runner reusing Docker engine & secret scrubbing
+    │   │   ├── pipeline.service.ts       # Pipeline CRUD, trigger, retry, cancel, execution logs & SSE stream
+    │   │   ├── pipelineLogStream.service.ts # Real-time pipeline SSE bus + PostgreSQL log persistence
     │   │   ├── container.service.ts      # User-isolated container start/stop/restart/logs/remove
     │   │   ├── portManager.service.ts    # Collision-free internal host port allocation
     │   │   ├── health.service.ts         # Startup HTTP probe verification
     │   │   ├── proxy.service.ts          # Internal reverse proxy (/apps/:slug)
-    │   │   └── logStream.service.ts      # SSE live stream bus + PostgreSQL log persistence + secret redaction
+    │   │   └── logStream.service.ts      # Deployment SSE live stream bus + secret redaction
     │   └── ...
     └── tests/
         ├── api.test.ts                   # Phase 2 Auth, CRUD, Encryption, Authorization, Analytics tests
-        └── phase3.test.ts                # Phase 3 Docker, Git clone, Framework detection, Engine, Health, Proxy, SSE tests
+        ├── phase3.test.ts                # Phase 3 Docker, Git clone, Framework detection, Engine, Health, Proxy, SSE tests
+        └── phase4.test.ts                # Phase 4 GitHub OAuth, HMAC webhooks, 11-stage CI/CD pipeline, SSE & RBAC tests
 ```
 
 ---
@@ -112,21 +122,40 @@ Open `http://localhost:8080` in your browser.
 
 ---
 
-## Phase 3 REST & SSE Endpoints
+## Phase 3 & 4 REST & SSE Endpoints
 
+- **GitHub Integration**: `GET /api/github/status`, `GET /api/github/oauth/url`, `GET /api/github/oauth/callback`, `POST /api/github/oauth/exchange`, `DELETE /api/github/disconnect`, `GET /api/github/repos`, `GET /api/github/repositories`, `GET /api/github/repositories/:id`, `POST /api/github/repositories/import`
+- **CI/CD Pipelines**: `GET /api/pipelines`, `POST /api/pipelines`, `GET /api/pipelines/:id`, `PUT /api/pipelines/:id`, `GET /api/pipelines/:id/workflow`, `POST /api/pipelines/:id/trigger`, `GET /api/pipelines/executions`, `GET /api/pipelines/executions/:executionId`, `GET /api/pipelines/executions/:executionId/logs`, `GET /api/pipelines/executions/:executionId/logs/stream` (SSE), `POST /api/pipelines/executions/:executionId/retry`, `POST /api/pipelines/executions/:executionId/cancel`
+- **GitHub Webhooks**: `POST /api/webhooks/github` (`X-Hub-Signature-256` HMAC-SHA256 verified), `GET /api/webhooks/events`
 - **Docker Engine**: `GET /api/docker/status`, `GET /api/docker/info`
 - **Repository Inspector**: `POST /api/repositories/inspect`
 - **Deployments & SSE**: `POST /api/deployments/:id/cancel`, `GET /api/deployments/:id/logs`, `GET /api/deployments/:id/logs/stream`
-- **Docker Images**: `GET /api/projects/:id/images`
-- **Containers**: `GET /api/containers`, `GET /api/containers/:id`, `POST /api/containers/:id/start`, `POST /api/containers/:id/stop`, `POST /api/containers/:id/restart`, `GET /api/containers/:id/logs`, `DELETE /api/containers/:id`
+- **Docker Images & Containers**: `GET /api/projects/:id/images`, `GET /api/containers`, `POST /api/containers/:id/start`, `POST /api/containers/:id/stop`, `POST /api/containers/:id/restart`, `GET /api/containers/:id/logs`, `DELETE /api/containers/:id`
 - **Reverse Proxy**: `ALL /apps/:slug` and `/apps/:slug/*`
+
+---
+
+## GitHub OAuth & Webhook Setup (Phase 4)
+
+1. In GitHub **Settings -> Developer settings -> OAuth Apps**, create an app:
+   - Homepage URL: `http://localhost:5173`
+   - Authorization callback URL: `http://localhost:4000/api/github/oauth/callback`
+2. Add `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and a random `GITHUB_WEBHOOK_SECRET` to `server/.env`.
+3. In your GitHub repository **Settings -> Webhooks**, add:
+   - Payload URL: `<your-public-deployzen-url>/api/webhooks/github`
+   - Content type: `application/json`
+   - Secret: matching `GITHUB_WEBHOOK_SECRET` (or per-pipeline webhook secret)
+   - Events: `Just the push event` (or Push + Pull Requests)
+
+### 11-Stage Automated CI/CD Lifecycle
+`Pipeline Created` -> `Source Checkout` -> `Dependency Installation` -> `Code Validation` -> `Automated Testing` -> `Application Build` -> `Docker Image Build` -> `Image Validation` -> `Deployment` -> `Health Check` -> `Deployment Success`
 
 ---
 
 ## Testing Commands
 
 ```bash
-# Run Phase 2 + Phase 3 automated test suites
+# Run Phase 2 + Phase 3 + Phase 4 automated test suites
 npm --prefix server test
 
 # Type-check & build backend
@@ -144,3 +173,5 @@ npm run build
 - **Port Conflicts on Host**: Adjust `PORT_RANGE_START` and `PORT_RANGE_END` in `server/.env` (default `31000-39999`).
 - **Repository Clone Failures**: Ensure `git` is installed on PATH and HTTPS repositories are reachable (or set `ALLOW_LOCAL_REPOS=true` in `server/.env` for local test repos).
 - **503 Service Unavailable on `/apps/:slug`**: The project's container is stopped or failed its health check. Start or restart the container from the Project Details page.
+- **GitHub Webhook Returns 401**: Ensure `GITHUB_WEBHOOK_SECRET` (or the repository's registered webhook secret) matches the GitHub webhook secret and raw JSON request bodies are preserved before signature validation.
+- **GitHub OAuth Button Shows Configuration Warning**: Fill `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `server/.env` and restart the backend; alternatively use **Import Repository URL** on `/github` directly.

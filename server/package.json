@@ -14,7 +14,7 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "prisma:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test tests/api.test.ts tests/phase3.test.ts"
+    "test": "tsx --test tests/api.test.ts tests/phase3.test.ts tests/phase4.test.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.4.1",

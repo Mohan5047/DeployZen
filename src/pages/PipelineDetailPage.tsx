@@ -59,6 +59,11 @@ function stageBadge(status: ApiPipelineStageStatus) {
         icon: <XCircle className="h-4 w-4 text-rose-400" />,
         ring: 'border-rose-500/40 bg-rose-500/12 text-rose-200',
       };
+    case 'Canceled':
+      return {
+        icon: <XCircle className="h-4 w-4 text-amber-400" />,
+        ring: 'border-amber-500/35 bg-amber-500/10 text-amber-200',
+      };
     case 'Skipped':
       return {
         icon: <Clock className="h-4 w-4 text-slate-500" />,

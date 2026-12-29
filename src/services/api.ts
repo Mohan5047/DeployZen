@@ -506,7 +506,7 @@ export const containersApi = {
 
 export type ApiPipelineStatus = 'Active' | 'Paused' | 'Disabled';
 export type ApiPipelineExecutionStatus = 'Queued' | 'Running' | 'Success' | 'Failed' | 'Canceled';
-export type ApiPipelineStageStatus = 'Pending' | 'Running' | 'Success' | 'Failed' | 'Skipped';
+export type ApiPipelineStageStatus = 'Pending' | 'Running' | 'Success' | 'Failed' | 'Skipped' | 'Canceled';
 
 export interface ApiGitHubConnection {
   id: string;

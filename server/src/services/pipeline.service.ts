@@ -2,7 +2,6 @@ import type { EnvScope, PipelineStatus } from '@prisma/client';
 import { prisma } from '../config/database';
 import { env } from '../config/env';
 import { ConflictError, NotFoundError } from '../utils/errors';
-import { randomCommitHash } from '../utils/format';
 import { logActivity } from './activity.service';
 import { generateGitHubActionsWorkflow } from './actions.service';
 import {
@@ -252,7 +251,7 @@ export async function triggerPipelineExecution(params: {
     if (dup) return dup;
   }
 
-  const commitHash = params.commitHash?.trim() || randomCommitHash();
+  const commitHash = params.commitHash?.trim() || 'HEAD';
   const branch = params.branch?.trim() || pipeline.branch;
 
   const execution = await prisma.pipelineExecution.create({

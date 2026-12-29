@@ -327,6 +327,118 @@
           }
         }
       ]
+    },
+    {
+      "name": "GitHub Integration (Phase 4)",
+      "item": [
+        {
+          "name": "GET GitHub Status",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/github/status"
+          }
+        },
+        {
+          "name": "GET GitHub OAuth URL",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/github/oauth/url"
+          }
+        },
+        {
+          "name": "GET Remote GitHub Repos",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/github/repos?search="
+          }
+        },
+        {
+          "name": "POST Import GitHub Repository",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"web-platform\",\n  \"fullName\": \"octodev/web-platform\",\n  \"repositoryUrl\": \"https://github.com/octodev/web-platform.git\",\n  \"defaultBranch\": \"main\",\n  \"framework\": \"Vite\",\n  \"installCommand\": \"npm ci\",\n  \"testCommand\": \"npm test --if-present\",\n  \"buildCommand\": \"npm run build\",\n  \"environment\": \"production\",\n  \"autoDeploy\": true\n}"
+            },
+            "url": "{{baseUrl}}/github/repositories/import"
+          }
+        },
+        {
+          "name": "GET Repository Branches & Commits",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/github/repositories/{{repositoryId}}?branch=main"
+          }
+        }
+      ]
+    },
+    {
+      "name": "CI/CD Pipelines & Webhooks (Phase 4)",
+      "item": [
+        {
+          "name": "GET List Pipelines",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/pipelines"
+          }
+        },
+        {
+          "name": "POST Trigger Pipeline Execution",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"branch\": \"main\",\n  \"commitMessage\": \"feat: manual CI/CD release\"\n}"
+            },
+            "url": "{{baseUrl}}/pipelines/{{pipelineId}}/trigger"
+          }
+        },
+        {
+          "name": "GET Generated GitHub Actions YAML",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/pipelines/{{pipelineId}}/workflow"
+          }
+        },
+        {
+          "name": "POST Retry Pipeline Execution",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/pipelines/executions/{{executionId}}/retry"
+          }
+        },
+        {
+          "name": "POST Cancel Pipeline Execution",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/pipelines/executions/{{executionId}}/cancel"
+          }
+        },
+        {
+          "name": "GET Webhook Events Audit Log",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/webhooks/events?limit=20"
+          }
+        }
+      ]
     }
   ]
 }
