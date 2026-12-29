@@ -5,12 +5,14 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderKanban,
+  GitBranch,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Rocket,
   Settings,
   Terminal,
+  Workflow,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -22,6 +24,8 @@ export const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
   { to: '/deployments', label: 'Deployments', icon: Rocket },
+  { to: '/pipelines', label: 'CI/CD Pipelines', icon: Workflow },
+  { to: '/github', label: 'GitHub', icon: GitBranch },
   { to: '/logs', label: 'Build Logs', icon: Terminal },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/env', label: 'Environment Variables', icon: KeyRound },

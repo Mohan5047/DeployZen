@@ -503,3 +503,368 @@ export const containersApi = {
     });
   },
 };
+
+export type ApiPipelineStatus = 'Active' | 'Paused' | 'Disabled';
+export type ApiPipelineExecutionStatus = 'Queued' | 'Running' | 'Success' | 'Failed' | 'Canceled';
+export type ApiPipelineStageStatus = 'Pending' | 'Running' | 'Success' | 'Failed' | 'Skipped';
+
+export interface ApiGitHubConnection {
+  id: string;
+  githubUserId: string;
+  githubUsername: string;
+  githubName: string | null;
+  avatarUrl: string | null;
+  profileUrl: string | null;
+  scopes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiGitHubRepoItem {
+  githubRepositoryId: string;
+  name: string;
+  fullName: string;
+  repositoryUrl: string;
+  defaultBranch: string;
+  visibility: 'public' | 'private';
+  description: string | null;
+  language: string | null;
+  updatedAt: string;
+  imported: boolean;
+  importedRepositoryId: string | null;
+}
+
+export interface ApiGitHubCommitItem {
+  hash: string;
+  shortHash: string;
+  message: string;
+  author: string;
+  date: string;
+  url?: string;
+}
+
+export interface ApiConnectedRepository {
+  id: string;
+  userId: string;
+  githubConnectionId: string | null;
+  githubRepositoryId: string;
+  name: string;
+  fullName: string;
+  repositoryUrl: string;
+  defaultBranch: string;
+  visibility: 'public' | 'private';
+  description: string | null;
+  language: string | null;
+  createdAt: string;
+  updatedAt: string;
+  pipelines?: Array<{
+    id: string;
+    name: string;
+    branch: string;
+    status: ApiPipelineStatus;
+    autoDeploy: boolean;
+    project?: {
+      id: string;
+      name: string;
+      slug: string;
+      framework: string;
+    };
+  }>;
+}
+
+export interface ApiPipelineStage {
+  id: string;
+  executionId: string;
+  stageOrder: number;
+  stageName: string;
+  status: ApiPipelineStageStatus;
+  startedAt: string | null;
+  completedAt: string | null;
+  errorMessage: string | null;
+}
+
+export interface ApiPipelineLog {
+  id: string;
+  executionId: string;
+  stageId: string | null;
+  logLevel: string;
+  message: string;
+  timestamp: string;
+}
+
+export interface ApiPipelineExecution {
+  id: string;
+  pipelineId: string;
+  deploymentId: string | null;
+  commitHash: string;
+  commitMessage: string | null;
+  commitAuthor: string | null;
+  branch: string;
+  triggerType: string;
+  deliveryId: string | null;
+  status: ApiPipelineExecutionStatus;
+  currentStage: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  duration: number | null;
+  failureReason: string | null;
+  createdAt: string;
+  pipeline?: {
+    id: string;
+    name: string;
+    branch: string;
+    environment?: ApiEnvScope;
+    projectId: string;
+    project?: { id: string; name: string; slug: string; framework: string; region?: string };
+    repository?: { id: string; fullName: string; repositoryUrl?: string };
+  };
+  stages: ApiPipelineStage[];
+  logs?: ApiPipelineLog[];
+  deployment?: {
+    id: string;
+    status: ApiDeploymentStatus;
+    deploymentUrl: string | null;
+    container?: ApiContainer | null;
+    dockerImage?: ApiDockerImage | null;
+  } | null;
+}
+
+export interface ApiPipeline {
+  id: string;
+  projectId: string;
+  repositoryId: string | null;
+  name: string;
+  branch: string;
+  installCommand: string;
+  lintCommand: string;
+  testCommand: string;
+  buildCommand: string;
+  startCommand: string;
+  outputDir: string;
+  environment: ApiEnvScope;
+  autoDeploy: boolean;
+  prPreviews: boolean;
+  status: ApiPipelineStatus;
+  createdAt: string;
+  updatedAt: string;
+  project?: {
+    id: string;
+    name: string;
+    slug: string;
+    framework: string;
+    region?: string;
+    repositoryUrl?: string;
+  };
+  repository?: {
+    id: string;
+    name: string;
+    fullName: string;
+    repositoryUrl: string;
+    visibility: 'public' | 'private';
+  } | null;
+  executions?: ApiPipelineExecution[];
+}
+
+export interface ApiWebhookEvent {
+  id: string;
+  deliveryId: string;
+  eventType: string;
+  repositoryFullName: string;
+  branch: string | null;
+  commitHash: string | null;
+  signatureValid: boolean;
+  status: string;
+  payloadSummary: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  repository?: { id: string; name: string; fullName: string } | null;
+}
+
+export const githubApi = {
+  status() {
+    return apiRequest<{
+      oauthConfigured: boolean;
+      connected: boolean;
+      connection: ApiGitHubConnection | null;
+    }>('/github/status');
+  },
+  oauthUrl() {
+    return apiRequest<{ url: string; state: string }>('/github/oauth/url');
+  },
+  oauthExchange(payload: { code: string; state: string }) {
+    return apiRequest<{ connection: ApiGitHubConnection }>('/github/oauth/exchange', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  disconnect() {
+    return apiRequest<{ disconnected: boolean }>('/github/disconnect', {
+      method: 'DELETE',
+    });
+  },
+  listRemoteRepos(search?: string) {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return apiRequest<{ repositories: ApiGitHubRepoItem[]; total: number }>(`/github/repos${qs}`);
+  },
+  listConnectedRepos(search?: string) {
+    const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return apiRequest<{ repositories: ApiConnectedRepository[]; total: number }>(
+      `/github/repositories${qs}`
+    );
+  },
+  getRepositoryMetadata(id: string, branch?: string) {
+    const qs = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+    return apiRequest<{
+      repository: ApiConnectedRepository;
+      branches: string[];
+      commits: ApiGitHubCommitItem[];
+      activeBranch: string;
+    }>(`/github/repositories/${id}${qs}`);
+  },
+  importRepository(payload: {
+    githubRepositoryId?: string;
+    name: string;
+    fullName: string;
+    repositoryUrl: string;
+    defaultBranch?: string;
+    visibility?: 'public' | 'private';
+    description?: string | null;
+    language?: string | null;
+    projectName?: string;
+    framework?: string;
+    region?: string;
+    branch?: string;
+    installCommand?: string;
+    lintCommand?: string;
+    testCommand?: string;
+    buildCommand?: string;
+    startCommand?: string;
+    outputDir?: string;
+    environment?: ApiEnvScope;
+    autoDeploy?: boolean;
+    prPreviews?: boolean;
+    registerWebhook?: boolean;
+  }) {
+    return apiRequest<{
+      repository: ApiConnectedRepository;
+      project: ApiProject;
+      pipeline: ApiPipeline;
+      webhook: {
+        registered: boolean;
+        url: string;
+        secretPreview: string;
+        message: string;
+      };
+    }>('/github/repositories/import', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+};
+
+export const pipelinesApi = {
+  list(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiRequest<{ pipelines: ApiPipeline[]; total: number }>(`/pipelines${qs}`);
+  },
+  get(id: string) {
+    return apiRequest<{ pipeline: ApiPipeline }>(`/pipelines/${id}`);
+  },
+  create(payload: {
+    projectId: string;
+    repositoryId?: string;
+    name?: string;
+    branch?: string;
+    installCommand?: string;
+    lintCommand?: string;
+    testCommand?: string;
+    buildCommand?: string;
+    startCommand?: string;
+    outputDir?: string;
+    environment?: ApiEnvScope;
+    autoDeploy?: boolean;
+    prPreviews?: boolean;
+  }) {
+    return apiRequest<{ pipeline: ApiPipeline }>('/pipelines', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  update(
+    id: string,
+    payload: Partial<{
+      name: string;
+      branch: string;
+      installCommand: string;
+      lintCommand: string;
+      testCommand: string;
+      buildCommand: string;
+      startCommand: string;
+      outputDir: string;
+      environment: ApiEnvScope;
+      autoDeploy: boolean;
+      prPreviews: boolean;
+      status: ApiPipelineStatus;
+    }>
+  ) {
+    return apiRequest<{ pipeline: ApiPipeline }>(`/pipelines/${id}`, {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+  workflowYaml(id: string) {
+    return apiRequest<{ filename: string; yaml: string }>(`/pipelines/${id}/workflow`);
+  },
+  trigger(
+    id: string,
+    payload?: { branch?: string; commitHash?: string; commitMessage?: string; runEngine?: boolean }
+  ) {
+    return apiRequest<{ execution: ApiPipelineExecution }>(`/pipelines/${id}/trigger`, {
+      method: 'POST',
+      body: payload ?? {},
+    });
+  },
+  listExecutions(params?: { pipelineId?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.pipelineId) qs.set('pipelineId', params.pipelineId);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ executions: ApiPipelineExecution[]; total: number }>(
+      `/pipelines/executions${suffix}`
+    );
+  },
+  getExecution(executionId: string) {
+    return apiRequest<{ execution: ApiPipelineExecution }>(`/pipelines/executions/${executionId}`);
+  },
+  getExecutionLogs(executionId: string) {
+    return apiRequest<{ logs: ApiPipelineLog[]; total: number }>(
+      `/pipelines/executions/${executionId}/logs`
+    );
+  },
+  executionStreamUrl(executionId: string) {
+    const base = ((import.meta.env.VITE_API_URL as string | undefined) || '/api').replace(/\/$/, '');
+    const token = getStoredToken();
+    const qs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${base}/pipelines/executions/${executionId}/logs/stream${qs}`;
+  },
+  retryExecution(executionId: string) {
+    return apiRequest<{ execution: ApiPipelineExecution }>(
+      `/pipelines/executions/${executionId}/retry`,
+      { method: 'POST', body: {} }
+    );
+  },
+  cancelExecution(executionId: string) {
+    return apiRequest<{ execution: ApiPipelineExecution }>(
+      `/pipelines/executions/${executionId}/cancel`,
+      { method: 'POST' }
+    );
+  },
+};
+
+export const webhooksApi = {
+  events(limit = 30) {
+    return apiRequest<{ events: ApiWebhookEvent[]; total: number }>(
+      `/webhooks/events?limit=${limit}`
+    );
+  },
+};

@@ -26,6 +26,8 @@ const routeTitles: Record<string, { title: string; subtitle: string }> = {
   '/dashboard': { title: 'Dashboard', subtitle: 'Overview & deployment health' },
   '/projects': { title: 'Projects', subtitle: 'Manage services & repositories' },
   '/deployments': { title: 'Deployments', subtitle: 'History, status & rollbacks' },
+  '/pipelines': { title: 'CI/CD Pipelines', subtitle: 'Automated builds, tests & deployments' },
+  '/github': { title: 'GitHub Integration', subtitle: 'OAuth, repositories & webhooks' },
   '/logs': { title: 'Build Logs', subtitle: 'Live terminal output & stages' },
   '/analytics': { title: 'Analytics', subtitle: 'Throughput, latency & build trends' },
   '/env': { title: 'Environment Variables', subtitle: 'Secrets & runtime configuration' },
@@ -46,7 +48,9 @@ export function Topbar({ onOpenMobileMenu, onOpenCommand, onOpenCreateProject }:
       ? { title: 'Project Detail', subtitle: 'Service configuration & history' }
       : pathname.startsWith('/deployments/')
         ? { title: 'Deployment Detail', subtitle: 'Pipeline stages & logs' }
-        : { title: 'DeployZen', subtitle: 'Cloud Deployment Platform' });
+        : pathname.startsWith('/pipelines/')
+          ? { title: 'Pipeline Detail', subtitle: '11-stage CI/CD runner & live SSE logs' }
+          : { title: 'DeployZen', subtitle: 'Cloud Deployment Platform' });
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {

@@ -10,9 +10,12 @@ import { DashboardPage } from './pages/DashboardPage';
 import { DeploymentDetailPage } from './pages/DeploymentDetailPage';
 import { DeploymentsPage } from './pages/DeploymentsPage';
 import { EnvVarsPage } from './pages/EnvVarsPage';
+import { GitHubPage } from './pages/GitHubPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { PipelineDetailPage } from './pages/PipelineDetailPage';
+import { PipelinesPage } from './pages/PipelinesPage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -36,6 +39,9 @@ export function App() {
                   <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
                   <Route path="/deployments" element={<DeploymentsPage />} />
                   <Route path="/deployments/:deploymentId" element={<DeploymentDetailPage />} />
+                  <Route path="/pipelines" element={<PipelinesPage />} />
+                  <Route path="/pipelines/:pipelineId" element={<PipelineDetailPage />} />
+                  <Route path="/github" element={<GitHubPage />} />
                   <Route path="/logs" element={<BuildLogsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
                   <Route path="/env" element={<EnvVarsPage />} />

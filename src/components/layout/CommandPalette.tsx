@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BarChart3,
   FolderKanban,
+  GitBranch,
   KeyRound,
   LayoutDashboard,
   Plus,
@@ -12,6 +13,7 @@ import {
   Search,
   Settings,
   Terminal,
+  Workflow,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { StatusBadge } from '../ui/Badge';
@@ -45,6 +47,8 @@ export function CommandPalette({ open, onClose, onOpenCreateProject }: CommandPa
       { id: 'nav-dash', label: 'Go to Dashboard', hint: 'Overview', icon: LayoutDashboard, action: () => navigate('/dashboard') },
       { id: 'nav-proj', label: 'Go to Projects', hint: 'All services', icon: FolderKanban, action: () => navigate('/projects') },
       { id: 'nav-dep', label: 'Go to Deployments', hint: 'History', icon: Rocket, action: () => navigate('/deployments') },
+      { id: 'nav-pipe', label: 'Go to CI/CD Pipelines', hint: 'Automation', icon: Workflow, action: () => navigate('/pipelines') },
+      { id: 'nav-gh', label: 'Go to GitHub Integration', hint: 'Repos & OAuth', icon: GitBranch, action: () => navigate('/github') },
       { id: 'nav-logs', label: 'Open Build Logs', hint: 'Live terminal', icon: Terminal, action: () => navigate('/logs') },
       { id: 'nav-ana', label: 'View Analytics', hint: 'Metrics', icon: BarChart3, action: () => navigate('/analytics') },
       { id: 'nav-env', label: 'Environment Variables', hint: 'Secrets', icon: KeyRound, action: () => navigate('/env') },
