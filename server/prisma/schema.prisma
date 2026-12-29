@@ -51,22 +51,47 @@ enum ContainerHealthStatus {
   Unhealthy
 }
 
-model User {
-  id           String     @id @default(cuid())
-  name         String     @db.VarChar(120)
-  email        String     @unique @db.VarChar(255)
-  passwordHash String     @db.VarChar(255)
-  avatar       String?    @db.Text
-  role         String     @default("Platform Engineer") @db.VarChar(120)
-  company      String     @default("DeployZen Workspace") @db.VarChar(120)
-  username     String?    @unique @db.VarChar(60)
-  bio          String?    @db.Text
-  timezone     String     @default("UTC (UTC+0:00)") @db.VarChar(80)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+enum PipelineStatus {
+  Active
+  Paused
+  Disabled
+}
 
-  projects     Project[]
-  activities   Activity[]
+enum PipelineExecutionStatus {
+  Queued
+  Running
+  Success
+  Failed
+  Canceled
+}
+
+enum PipelineStageStatus {
+  Pending
+  Running
+  Success
+  Failed
+  Skipped
+  Canceled
+}
+
+model User {
+  id               String            @id @default(cuid())
+  name             String            @db.VarChar(120)
+  email            String            @unique @db.VarChar(255)
+  passwordHash     String            @db.VarChar(255)
+  avatar           String?           @db.Text
+  role             String            @default("Platform Engineer") @db.VarChar(120)
+  company          String            @default("DeployZen Workspace") @db.VarChar(120)
+  username         String?           @unique @db.VarChar(60)
+  bio              String?           @db.Text
+  timezone         String            @default("UTC (UTC+0:00)") @db.VarChar(80)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  projects         Project[]
+  activities       Activity[]
+  githubConnection GitHubConnection?
+  repositories     Repository[]
 
   @@index([email])
   @@map("users")
@@ -96,6 +121,7 @@ model Project {
   dockerImages    DockerImage[]
   envVariables    EnvironmentVariable[]
   activities      Activity[]
+  pipelines       Pipeline[]
 
   @@unique([userId, slug])
   @@index([userId, createdAt(sort: Desc)])
@@ -124,34 +150,35 @@ model DockerImage {
 }
 
 model Deployment {
-  id              String           @id @default(cuid())
-  projectId       String
-  imageId         String?
-  containerId     String?          @db.VarChar(128)
-  status          DeploymentStatus @default(Queued)
-  environment     EnvScope         @default(production)
-  branch          String           @default("main") @db.VarChar(120)
-  commitHash      String           @db.VarChar(64)
-  commitMessage   String           @db.VarChar(500)
-  trigger         String           @default("Manual") @db.VarChar(40)
-  author          String           @default("DeployZen User") @db.VarChar(120)
-  buildDuration   Int              @default(0) // seconds
-  internalPort    Int?
-  healthCheckPath String           @default("/") @db.VarChar(255)
-  deploymentUrl   String?          @db.VarChar(500)
-  failingStage    String?          @db.VarChar(80)
-  errorMessage    String?          @db.Text
-  errorSummary    String?          @db.Text
-  logs            Json             @default("[]")
-  startedAt       DateTime?
-  completedAt     DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id                String             @id @default(cuid())
+  projectId         String
+  imageId           String?
+  containerId       String?            @db.VarChar(128)
+  status            DeploymentStatus   @default(Queued)
+  environment       EnvScope           @default(production)
+  branch            String             @default("main") @db.VarChar(120)
+  commitHash        String             @db.VarChar(64)
+  commitMessage     String             @db.VarChar(500)
+  trigger           String             @default("Manual") @db.VarChar(40)
+  author            String             @default("DeployZen User") @db.VarChar(120)
+  buildDuration     Int                @default(0) // seconds
+  internalPort      Int?
+  healthCheckPath   String             @default("/") @db.VarChar(255)
+  deploymentUrl     String?            @db.VarChar(500)
+  failingStage      String?            @db.VarChar(80)
+  errorMessage      String?            @db.Text
+  errorSummary      String?            @db.Text
+  logs              Json               @default("[]")
+  startedAt         DateTime?
+  completedAt       DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
-  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  dockerImage     DockerImage?     @relation(fields: [imageId], references: [id], onDelete: SetNull)
-  container       Container?
-  deploymentLogs  DeploymentLog[]
+  project           Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dockerImage       DockerImage?       @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  container         Container?
+  deploymentLogs    DeploymentLog[]
+  pipelineExecution PipelineExecution?
 
   @@index([projectId, createdAt(sort: Desc)])
   @@index([status])
@@ -229,4 +256,163 @@ model Activity {
   @@index([userId, createdAt(sort: Desc)])
   @@index([projectId])
   @@map("activities")
+}
+
+model GitHubConnection {
+  id                   String       @id @default(cuid())
+  userId               String       @unique
+  githubUserId         String?      @db.VarChar(64)
+  githubUsername       String       @db.VarChar(120)
+  githubName           String?      @db.VarChar(160)
+  avatarUrl            String?      @db.Text
+  profileUrl           String?      @db.VarChar(500)
+  scopes               String       @default("read:user,repo") @db.VarChar(255)
+  encryptedAccessToken String       @db.Text
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repositories         Repository[]
+
+  @@index([githubUsername])
+  @@map("github_connections")
+}
+
+model Repository {
+  id                 String            @id @default(cuid())
+  userId             String
+  githubConnectionId String?
+  githubRepositoryId String            @db.VarChar(120)
+  name               String            @db.VarChar(160)
+  fullName           String            @db.VarChar(255)
+  repositoryUrl      String            @db.VarChar(500)
+  defaultBranch      String            @default("main") @db.VarChar(120)
+  visibility         String            @default("public") @db.VarChar(20)
+  description        String?           @db.Text
+  language           String?           @db.VarChar(60)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  githubConnection   GitHubConnection? @relation(fields: [githubConnectionId], references: [id], onDelete: SetNull)
+  pipelines          Pipeline[]
+  webhookEvents      WebhookEvent[]
+
+  @@unique([userId, fullName])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([fullName])
+  @@map("repositories")
+}
+
+model Pipeline {
+  id                     String              @id @default(cuid())
+  projectId              String
+  repositoryId           String
+  name                   String              @default("CI/CD Pipeline") @db.VarChar(140)
+  branch                 String              @default("main") @db.VarChar(120)
+  installCommand         String              @default("npm ci") @db.VarChar(255)
+  lintCommand            String              @default("npm run lint --if-present") @db.VarChar(255)
+  testCommand            String              @default("npm test --if-present") @db.VarChar(255)
+  buildCommand           String              @default("npm run build") @db.VarChar(255)
+  startCommand           String              @default("npm start") @db.VarChar(255)
+  outputDir              String              @default("dist") @db.VarChar(120)
+  environment            EnvScope            @default(production)
+  autoDeploy             Boolean             @default(true)
+  prPreviews             Boolean             @default(false)
+  status                 PipelineStatus      @default(Active)
+  webhookSecretEncrypted String?             @db.Text
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  project                Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repository             Repository          @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  executions             PipelineExecution[]
+
+  @@unique([projectId, branch])
+  @@index([repositoryId, branch])
+  @@index([projectId, createdAt(sort: Desc)])
+  @@map("pipelines")
+}
+
+model PipelineExecution {
+  id            String                  @id @default(cuid())
+  pipelineId    String
+  deploymentId  String?                 @unique
+  commitHash    String                  @db.VarChar(64)
+  commitMessage String                  @default("Manual trigger") @db.VarChar(500)
+  commitAuthor  String                  @default("DeployZen CI") @db.VarChar(120)
+  branch        String                  @default("main") @db.VarChar(120)
+  triggerType   String                  @default("manual") @db.VarChar(40)
+  deliveryId    String?                 @unique @db.VarChar(128)
+  status        PipelineExecutionStatus @default(Queued)
+  currentStage  String                  @default("Pipeline Created") @db.VarChar(80)
+  startedAt     DateTime?
+  completedAt   DateTime?
+  duration      Int                     @default(0) // seconds
+  failureReason String?                 @db.Text
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  pipeline      Pipeline                @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  deployment    Deployment?             @relation(fields: [deploymentId], references: [id], onDelete: SetNull)
+  stages        PipelineStage[]
+  logs          PipelineLog[]
+
+  @@index([pipelineId, createdAt(sort: Desc)])
+  @@index([status])
+  @@map("pipeline_executions")
+}
+
+model PipelineStage {
+  id           String              @id @default(cuid())
+  executionId  String
+  stageOrder   Int
+  stageName    String              @db.VarChar(80)
+  status       PipelineStageStatus @default(Pending)
+  startedAt    DateTime?
+  completedAt  DateTime?
+  errorMessage String?             @db.Text
+
+  execution    PipelineExecution   @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  logs         PipelineLog[]
+
+  @@unique([executionId, stageOrder])
+  @@index([executionId, stageOrder])
+  @@map("pipeline_stages")
+}
+
+model PipelineLog {
+  id          String            @id @default(cuid())
+  executionId String
+  stageId     String?
+  logLevel    String            @default("info") @db.VarChar(20)
+  message     String            @db.Text
+  timestamp   DateTime          @default(now())
+
+  execution   PipelineExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  stage       PipelineStage?    @relation(fields: [stageId], references: [id], onDelete: SetNull)
+
+  @@index([executionId, timestamp(sort: Asc)])
+  @@map("pipeline_logs")
+}
+
+model WebhookEvent {
+  id                 String      @id @default(cuid())
+  deliveryId         String      @unique @db.VarChar(128)
+  eventType          String      @db.VarChar(60)
+  repositoryFullName String      @db.VarChar(255)
+  branch             String?     @db.VarChar(120)
+  commitHash         String?     @db.VarChar(64)
+  signatureValid     Boolean     @default(false)
+  status             String      @default("Processed") @db.VarChar(40)
+  payloadSummary     String?     @db.Text
+  errorMessage       String?     @db.Text
+  repositoryId       String?
+  createdAt          DateTime    @default(now())
+
+  repository         Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+
+  @@index([repositoryFullName, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@map("webhook_events")
 }

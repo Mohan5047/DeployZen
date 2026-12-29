@@ -388,6 +388,108 @@ async function seed() {
     });
   }
 
+  const existingRepos = await prisma.repository.count({ where: { userId: user.id } });
+  if (existingRepos === 0 && projects.length > 0) {
+    const repo = await prisma.repository.create({
+      data: {
+        userId: user.id,
+        githubRepositoryId: 'gh_repo_apex_101',
+        name: 'apex-storefront',
+        fullName: 'acme-cloud/apex-storefront',
+        repositoryUrl: 'https://github.com/acme-cloud/apex-storefront',
+        defaultBranch: 'main',
+        visibility: 'private',
+        description: 'Headless Next.js storefront',
+        language: 'TypeScript',
+      },
+    });
+
+    const pipeline = await prisma.pipeline.create({
+      data: {
+        projectId: projects[0].id,
+        repositoryId: repo.id,
+        name: 'Apex Production CI/CD',
+        branch: 'main',
+        installCommand: 'npm ci',
+        lintCommand: 'npm run lint --if-present',
+        testCommand: 'npm test --if-present',
+        buildCommand: 'npm run build',
+        startCommand: 'npm run start',
+        outputDir: '.next',
+        environment: 'production',
+        autoDeploy: true,
+        prPreviews: true,
+        status: 'Active',
+      },
+    });
+
+    const stageNames = [
+      'Pipeline Created',
+      'Source Checkout',
+      'Dependency Installation',
+      'Code Validation',
+      'Automated Testing',
+      'Application Build',
+      'Docker Image Build',
+      'Image Validation',
+      'Deployment',
+      'Health Check',
+      'Deployment Success',
+    ];
+
+    const exec = await prisma.pipelineExecution.create({
+      data: {
+        pipelineId: pipeline.id,
+        commitHash: 'a4f92c1',
+        commitMessage: 'feat(checkout): optimize stripe payment intent hydration',
+        commitAuthor: user.name,
+        branch: 'main',
+        triggerType: 'push',
+        deliveryId: 'seed-delivery-1001',
+        status: 'Success',
+        currentStage: 'Deployment Success',
+        startedAt: new Date(Date.now() - 52_000),
+        completedAt: new Date(),
+        duration: 52,
+      },
+    });
+
+    for (const [idx, stageName] of stageNames.entries()) {
+      const stage = await prisma.pipelineStage.create({
+        data: {
+          executionId: exec.id,
+          stageOrder: idx + 1,
+          stageName,
+          status: 'Success',
+          startedAt: new Date(Date.now() - (52 - idx * 4) * 1000),
+          completedAt: new Date(Date.now() - (48 - idx * 4) * 1000),
+        },
+      });
+      await prisma.pipelineLog.create({
+        data: {
+          executionId: exec.id,
+          stageId: stage.id,
+          logLevel: 'success',
+          message: `Completed stage ${idx + 1}/11: ${stageName}`,
+        },
+      });
+    }
+
+    await prisma.webhookEvent.create({
+      data: {
+        deliveryId: 'seed-delivery-1001',
+        eventType: 'push',
+        repositoryFullName: 'acme-cloud/apex-storefront',
+        branch: 'main',
+        commitHash: 'a4f92c1',
+        signatureValid: true,
+        status: 'Processed',
+        payloadSummary: 'Triggered Apex Production CI/CD on push to main',
+        repositoryId: repo.id,
+      },
+    });
+  }
+
   console.log('✅ Seed complete!');
   console.log(`   Demo account: ${demoEmail} / DeployZen!2026`);
 }
