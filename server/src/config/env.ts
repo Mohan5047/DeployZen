@@ -55,6 +55,25 @@ const envSchema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().optional().default(''),
   PIPELINE_TIMEOUT_MS: z.coerce.number().int().min(10000).max(900000).default(420_000),
   COMMAND_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300000).default(120_000),
+  // Phase 5 AWS Cloud Infrastructure
+  AWS_DEFAULT_REGION: z.string().default('us-east-1'),
+  AWS_ROLE_ARN: z.string().optional().default(''),
+  AWS_EXTERNAL_ID: z.string().optional().default(''),
+  AWS_ECS_CLUSTER: z.string().default('deployzen-cluster'),
+  AWS_ECR_REPOSITORY_PREFIX: z.string().default('deployzen'),
+  AWS_VPC_ID: z.string().optional().default(''),
+  AWS_SUBNET_IDS: z.string().optional().default(''),
+  AWS_SECURITY_GROUP_IDS: z.string().optional().default(''),
+  AWS_ALB_ARN: z.string().optional().default(''),
+  AWS_HTTPS_LISTENER_ARN: z.string().optional().default(''),
+  AWS_EXECUTION_ROLE_ARN: z.string().optional().default(''),
+  AWS_TASK_ROLE_ARN: z.string().optional().default(''),
+  AWS_CLOUDWATCH_LOG_GROUP: z.string().default('/ecs/deployzen'),
+  AWS_BASE_DOMAIN: z.string().default('deployzen.example'),
+  AWS_REQUIRE_BILLABLE_CONFIRM: z
+    .string()
+    .optional()
+    .transform((v) => v !== 'false'),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -490,6 +490,64 @@ async function seed() {
     });
   }
 
+  const existingCloud = await prisma.cloudDeployment.count({
+    where: { project: { userId: user.id } },
+  });
+
+  if (existingCloud === 0) {
+    await prisma.cloudResource.createMany({
+      data: [
+        {
+          projectId: projects[0].id,
+          resourceType: 'ECR_REPOSITORY',
+          resourceIdentifier: 'deployzen/apex-storefront',
+          region: 'us-east-1',
+          status: 'ReferenceConfig',
+          estimatedMonthlyNote: 'ECR storage charges ~$0.10/GB-month beyond 500 MB free tier',
+          metadata: { note: 'Run AWS connect & create ECR repo to provision in your account' },
+        },
+        {
+          projectId: projects[0].id,
+          resourceType: 'CLOUDWATCH_LOG_GROUP',
+          resourceIdentifier: '/ecs/deployzen/apex-storefront',
+          region: 'us-east-1',
+          status: 'ReferenceConfig',
+          estimatedMonthlyNote: 'CloudWatch Logs ingestion beyond 5 GB free tier',
+          metadata: { retentionInDays: 14 },
+        },
+      ],
+      skipDuplicates: true,
+    });
+
+    const sampleCloud = await prisma.cloudDeployment.create({
+      data: {
+        projectId: projects[0].id,
+        ecsCluster: 'deployzen-prod-cluster',
+        ecsService: 'apex-storefront-svc',
+        taskDefinition: 'apex-storefront:1',
+        customDomain: 'apex-storefront.deployzen.example',
+        logGroupName: '/ecs/deployzen/apex-storefront',
+        region: 'us-east-1',
+        environment: 'production',
+        deploymentStatus: 'Stopped',
+        deploymentUrl: 'https://apex-storefront.deployzen.example',
+        httpsVerified: false,
+        desiredCount: 0,
+        runningCount: 0,
+        cpuUnits: 256,
+        memoryMb: 512,
+      },
+    });
+
+    await prisma.cloudMetric.createMany({
+      data: [
+        { cloudDeploymentId: sampleCloud.id, metricName: 'CPUUtilization', metricValue: 18.4, unit: 'Percent' },
+        { cloudDeploymentId: sampleCloud.id, metricName: 'MemoryUtilization', metricValue: 34.2, unit: 'Percent' },
+        { cloudDeploymentId: sampleCloud.id, metricName: 'HealthyHostCount', metricValue: 0, unit: 'Count' },
+      ],
+    });
+  }
+
   console.log('✅ Seed complete!');
   console.log(`   Demo account: ${demoEmail} / DeployZen!2026`);
 }
