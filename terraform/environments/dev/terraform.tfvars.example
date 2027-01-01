@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (never commit sensitive overrides)
+aws_region                = "us-east-1"
+environment               = "dev"
+project_name              = "my-app"
+container_port            = 3000
+health_check_path         = "/health"
+enable_nat_gateway        = false
+fargate_cpu               = 256
+fargate_memory            = 512
+desired_count             = 1
+log_retention_days        = 7
+enable_container_insights = false
+acm_certificate_arn       = ""
+enable_github_oidc        = false
+github_repository         = "your-org/your-repo"

@@ -1,0 +1,15 @@
+# Production requires a validated ACM Certificate ARN before HTTPS traffic can be served
+aws_region                = "us-east-1"
+environment               = "prod"
+project_name              = "my-prod-app"
+container_port            = 3000
+health_check_path         = "/health"
+enable_nat_gateway        = true
+fargate_cpu               = 512
+fargate_memory            = 1024
+desired_count             = 2
+log_retention_days        = 30
+enable_container_insights = true
+acm_certificate_arn       = "arn:aws:acm:us-east-1:123456789012:certificate/replace-with-issued-cert"
+enable_github_oidc        = true
+github_repository         = "your-org/your-repo"

@@ -1,0 +1,17 @@
+variable "name_prefix" { type = string }
+variable "aws_region" { type = string }
+variable "environment" { type = string }
+variable "project_name" { type = string }
+variable "subnet_ids" { type = list(string) }
+variable "assign_public_ip" { type = bool }
+variable "ecs_security_group_id" { type = string }
+variable "target_group_arn" { type = string }
+variable "execution_role_arn" { type = string }
+variable "task_role_arn" { type = string }
+variable "container_image" { type = string }
+variable "container_port" { type = number }
+variable "fargate_cpu" { type = number }
+variable "fargate_memory" { type = number }
+variable "desired_count" { type = number }
+variable "log_group_name" { type = string }
+variable "enable_container_insights" { type = bool }
