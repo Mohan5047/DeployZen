@@ -439,6 +439,103 @@
           }
         }
       ]
+    },
+    {
+      "name": "AWS Cloud Infrastructure (Phase 5)",
+      "item": [
+        {
+          "name": "GET AWS Overview & Status",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/aws/status"
+          }
+        },
+        {
+          "name": "POST Connect AWS via IAM Role (STS)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"region\": \"us-east-1\",\n  \"roleArn\": \"arn:aws:iam::123456789012:role/deployzen-deployer\",\n  \"externalId\": \"deployzen-ext-id\",\n  \"environment\": \"production\"\n}"
+            },
+            "url": "{{baseUrl}}/aws/connect"
+          }
+        },
+        {
+          "name": "GET List ECR Repositories",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/aws/ecr/repositories?region=us-east-1"
+          }
+        },
+        {
+          "name": "POST Push Project Image to ECR",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"tag\": \"v1.0.0\",\n  \"confirmBillableCharges\": true\n}"
+            },
+            "url": "{{baseUrl}}/aws/ecr/push"
+          }
+        },
+        {
+          "name": "POST ECS Deploy (Dry Run Preflight)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"environment\": \"production\",\n  \"dryRun\": true\n}"
+            },
+            "url": "{{baseUrl}}/aws/ecs/deploy"
+          }
+        },
+        {
+          "name": "POST ECS Deploy (Confirmed)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"projectId\": \"{{projectId}}\",\n  \"environment\": \"production\",\n  \"confirmBillableCharges\": true\n}"
+            },
+            "url": "{{baseUrl}}/aws/ecs/deploy"
+          }
+        },
+        {
+          "name": "GET CloudWatch Logs & Metrics",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/aws/monitoring/logs?projectId={{projectId}}"
+          }
+        },
+        {
+          "name": "GET Cost & Resource Governance Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/aws/costs/summary"
+          }
+        }
+      ]
     }
   ]
 }

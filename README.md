@@ -1,10 +1,10 @@
-# DeployZen — Cloud Deployment & Automated CI/CD Platform (Phase 1–4)
+# DeployZen — Cloud Deployment, CI/CD & AWS Production Platform (Phase 1–5)
 
-A full-stack Docker-powered cloud deployment and automated GitHub CI/CD platform built with:
+A full-stack Docker-powered cloud deployment, automated GitHub CI/CD, and AWS Cloud infrastructure platform built with:
 
 - **Frontend (`src/`)**: React, TypeScript, Vite, Tailwind CSS v4, Framer Motion, Recharts, Lucide Icons, React Router DOM
-- **Backend & Deployment Engine (`server/`)**: Node.js, Express.js, TypeScript, PostgreSQL, Prisma ORM, JWT Authentication, bcrypt, Zod, AES-256-GCM Encryption, Server-Sent Events (SSE)
-- **DevOps, Docker & CI/CD**: GitHub OAuth & REST API, HMAC-SHA256 GitHub Webhooks, GitHub Actions workflows (`.github/workflows/deployzen-ci.yml`), 11-stage CI/CD pipeline runner, Docker & Docker Compose, Nginx reverse proxy, multi-stage builds, HTTP health monitoring
+- **Backend & Deployment Engine (`server/`)**: Node.js, Express.js, TypeScript, PostgreSQL, Prisma ORM, JWT Authentication, bcrypt, Zod, AES-256-GCM Encryption, Server-Sent Events (SSE), AWS SDK v3
+- **DevOps, Docker, CI/CD & AWS Infrastructure**: GitHub OAuth & HMAC-SHA256 Webhooks, GitHub Actions (`.github/workflows/deployzen-ci.yml` & `.github/workflows/deployzen-aws-ecs.yml`), Modular Terraform (`terraform/`), Amazon ECR, Amazon ECS Fargate, Application Load Balancer (ALB), AWS IAM/STS OIDC, AWS Certificate Manager (ACM), Route 53, CloudWatch Logs/Metrics, and AWS Budgets awareness
 
 ---
 
@@ -12,43 +12,50 @@ A full-stack Docker-powered cloud deployment and automated GitHub CI/CD platform
 
 ```text
 e:\DeployZen\
-├── .github/workflows/deployzen-ci.yml    # Automated GitHub Actions CI/CD workflow
+├── .github/workflows/
+│   ├── deployzen-ci.yml                  # Automated build, test & webhook CI workflow
+│   └── deployzen-aws-ecs.yml             # Passwordless AWS OIDC -> ECR push -> ECS Fargate deploy workflow
+├── docs/
+│   └── AWS_SETUP_GUIDE.md                # Beginner-friendly AWS service-by-service guide (IAM, ECR, ECS, ALB, ACM, Route 53, CloudWatch, Costs)
+├── terraform/                            # Modular AWS Infrastructure as Code (never auto-applies destructive/billable changes)
+│   ├── modules/                          # networking, security, iam, ecr, cloudwatch, alb, ecs
+│   ├── environments/{dev,prod}/          # Environment-specific configurations & tfvars examples
+│   └── README.md                         # Remote S3+DynamoDB state, plan workflow & cost controls
 ├── Dockerfile                            # Multi-stage frontend production build (Nginx unprivileged)
 ├── docker-compose.yml                    # Full stack: Postgres + Backend Engine + Frontend + Nginx Proxy
 ├── infra/nginx/
 │   ├── default.conf                      # Reverse proxy (/ -> frontend, /api -> backend + SSE, /apps -> containers)
 │   └── frontend.conf                     # SPA fallback config
-├── src/                                  # React Frontend (Auth, Dashboard, Projects, Deployments, Pipelines, GitHub, SSE Logs, Env, Settings)
+├── src/                                  # React Frontend (Auth, Dashboard, Projects, Deployments, Pipelines, GitHub, AWS Cloud, SSE/CloudWatch Logs, Env, Settings)
 └── server/
     ├── Dockerfile                        # Multi-stage Backend + Prisma + Git + Docker CLI
     ├── prisma/
-    │   ├── schema.prisma                 # Users, Projects, DockerImages, Deployments, Containers, GitHubConnections, Repositories, Pipelines, Executions, Stages, Logs, WebhookEvents
+    │   ├── schema.prisma                 # Phase 2-5 Models (+ AWSConnection, CloudResource, CloudDeployment, CloudMetric)
     │   ├── migrations/
     │   │   ├── 202612280001_phase3_docker_engine/migration.sql
-    │   │   └── 202612290001_phase4_github_cicd/migration.sql
+    │   │   ├── 202612290001_phase4_github_cicd/migration.sql
+    │   │   └── 202701010001_phase5_aws_cloud/migration.sql
     │   └── seed.ts
     ├── src/
     │   ├── services/
-    │   │   ├── docker.service.ts         # Safe execFile/spawn Docker CLI driver (no shell injection, resource caps)
+    │   │   ├── docker.service.ts         # Safe execFile/spawn Docker CLI driver (+ ECR --password-stdin login/push/pull)
+    │   │   ├── awsDriver.service.ts      # Real AWS SDK v3 driver (STS, IAM, ECR, ECS, ELBv2, ACM, Route 53, CloudWatch, Budgets)
+    │   │   ├── awsAuth.service.ts        # STS Role connection, root blocking, IAM validation, cost governance & Terraform inspection
+    │   │   ├── awsDeployment.service.ts  # ECR push/pull, ECS Fargate deploy/rollback/stop & Dry Run billable confirmation
+    │   │   ├── awsNetworkAndMonitoring.service.ts # ALB target health, ACM SSL/HTTPS verification gate, Route 53 & CloudWatch Logs/Metrics
     │   │   ├── repository.service.ts     # Git URL/ref validation, ls-remote inspection, isolated clone & cleanup
     │   │   ├── framework.service.ts      # Auto-detect Vite, React, Next.js, Express, Static, Dockerfile + multi-stage generator
-    │   │   ├── deploymentEngine.service.ts # Queued -> SourceRetrieval -> Configuration -> DockerBuild -> ImageValidation -> ContainerStartup -> HealthCheck -> Success
+    │   │   ├── deploymentEngine.service.ts # Phase 3 Docker build/container lifecycle
     │   │   ├── github.service.ts         # Signed OAuth state, encrypted tokens, repo search, branches/commits, auto-import
-    │   │   ├── webhook.service.ts        # HMAC-SHA256 signature verification, duplicate X-GitHub-Delivery prevention, push/PR dispatch
-    │   │   ├── actions.service.ts        # Secure GitHub Actions YAML generator (.github/workflows/deployzen-ci.yml)
-    │   │   ├── pipelineEngine.service.ts # 11-stage CI/CD pipeline runner reusing Docker engine & secret scrubbing
-    │   │   ├── pipeline.service.ts       # Pipeline CRUD, trigger, retry, cancel, execution logs & SSE stream
-    │   │   ├── pipelineLogStream.service.ts # Real-time pipeline SSE bus + PostgreSQL log persistence
-    │   │   ├── container.service.ts      # User-isolated container start/stop/restart/logs/remove
-    │   │   ├── portManager.service.ts    # Collision-free internal host port allocation
-    │   │   ├── health.service.ts         # Startup HTTP probe verification
-    │   │   ├── proxy.service.ts          # Internal reverse proxy (/apps/:slug)
-    │   │   └── logStream.service.ts      # Deployment SSE live stream bus + secret redaction
-    │   └── ...
+    │   │   ├── webhook.service.ts        # HMAC-SHA256 signature verification & replay protection
+    │   │   ├── actions.service.ts        # GitHub Actions & AWS OIDC workflow generator
+    │   │   ├── pipelineEngine.service.ts # 11-stage CI/CD pipeline runner
+    │   │   └── ...
     └── tests/
         ├── api.test.ts                   # Phase 2 Auth, CRUD, Encryption, Authorization, Analytics tests
         ├── phase3.test.ts                # Phase 3 Docker, Git clone, Framework detection, Engine, Health, Proxy, SSE tests
-        └── phase4.test.ts                # Phase 4 GitHub OAuth, HMAC webhooks, 11-stage CI/CD pipeline, SSE & RBAC tests
+        ├── phase4.test.ts                # Phase 4 GitHub OAuth, HMAC webhooks, 11-stage CI/CD pipeline, SSE & RBAC tests
+        └── phase5.test.ts                # Phase 5 AWS STS/IAM, ECR, ECS Fargate, ALB, ACM HTTPS gate, CloudWatch & Cost Governance tests
 ```
 
 ---
@@ -122,40 +129,37 @@ Open `http://localhost:8080` in your browser.
 
 ---
 
-## Phase 3 & 4 REST & SSE Endpoints
+## Phase 3, 4 & 5 REST & SSE Endpoints
 
+- **AWS Cloud Infrastructure (Phase 5)**:
+  - Auth & Status: `GET /api/aws/status`, `POST /api/aws/connect`, `DELETE /api/aws/disconnect`
+  - Amazon ECR: `GET /api/aws/ecr/repositories`, `POST /api/aws/ecr/repositories`, `GET /api/aws/ecr/images`, `POST /api/aws/ecr/push`, `POST /api/aws/ecr/pull`
+  - Amazon ECS Fargate: `GET /api/aws/ecs/overview`, `POST /api/aws/ecs/deploy`, `GET /api/aws/deployments`, `GET /api/aws/deployments/:id`, `POST /api/aws/deployments/:id/rollback`, `POST /api/aws/deployments/:id/stop`
+  - ALB, ACM & Route 53: `GET /api/aws/alb`, `GET /api/aws/alb/target-health`, `GET /api/aws/domains`, `POST /api/aws/domains/certificate`, `POST /api/aws/domains/attach`, `POST /api/aws/deployments/:id/verify-https`
+  - CloudWatch, Governance & IaC: `GET /api/aws/monitoring/logs`, `GET /api/aws/monitoring/metrics/:id`, `GET /api/aws/resources`, `GET /api/aws/costs/summary`, `GET /api/aws/terraform/overview`
 - **GitHub Integration**: `GET /api/github/status`, `GET /api/github/oauth/url`, `GET /api/github/oauth/callback`, `POST /api/github/oauth/exchange`, `DELETE /api/github/disconnect`, `GET /api/github/repos`, `GET /api/github/repositories`, `GET /api/github/repositories/:id`, `POST /api/github/repositories/import`
 - **CI/CD Pipelines**: `GET /api/pipelines`, `POST /api/pipelines`, `GET /api/pipelines/:id`, `PUT /api/pipelines/:id`, `GET /api/pipelines/:id/workflow`, `POST /api/pipelines/:id/trigger`, `GET /api/pipelines/executions`, `GET /api/pipelines/executions/:executionId`, `GET /api/pipelines/executions/:executionId/logs`, `GET /api/pipelines/executions/:executionId/logs/stream` (SSE), `POST /api/pipelines/executions/:executionId/retry`, `POST /api/pipelines/executions/:executionId/cancel`
 - **GitHub Webhooks**: `POST /api/webhooks/github` (`X-Hub-Signature-256` HMAC-SHA256 verified), `GET /api/webhooks/events`
-- **Docker Engine**: `GET /api/docker/status`, `GET /api/docker/info`
-- **Repository Inspector**: `POST /api/repositories/inspect`
-- **Deployments & SSE**: `POST /api/deployments/:id/cancel`, `GET /api/deployments/:id/logs`, `GET /api/deployments/:id/logs/stream`
-- **Docker Images & Containers**: `GET /api/projects/:id/images`, `GET /api/containers`, `POST /api/containers/:id/start`, `POST /api/containers/:id/stop`, `POST /api/containers/:id/restart`, `GET /api/containers/:id/logs`, `DELETE /api/containers/:id`
-- **Reverse Proxy**: `ALL /apps/:slug` and `/apps/:slug/*`
+- **Docker Engine**: `GET /api/docker/status`, `GET /api/docker/info`, `POST /api/repositories/inspect`, `POST /api/deployments/:id/cancel`, `GET /api/deployments/:id/logs/stream`
+- **Docker Images & Containers**: `GET /api/projects/:id/images`, `GET /api/containers`, `POST /api/containers/:id/{start,stop,restart}`, `DELETE /api/containers/:id`, `ALL /apps/:slug`
 
 ---
 
-## GitHub OAuth & Webhook Setup (Phase 4)
+## AWS Cloud Infrastructure & Beginner Setup (Phase 5)
 
-1. In GitHub **Settings -> Developer settings -> OAuth Apps**, create an app:
-   - Homepage URL: `http://localhost:5173`
-   - Authorization callback URL: `http://localhost:4000/api/github/oauth/callback`
-2. Add `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and a random `GITHUB_WEBHOOK_SECRET` to `server/.env`.
-3. In your GitHub repository **Settings -> Webhooks**, add:
-   - Payload URL: `<your-public-deployzen-url>/api/webhooks/github`
-   - Content type: `application/json`
-   - Secret: matching `GITHUB_WEBHOOK_SECRET` (or per-pipeline webhook secret)
-   - Events: `Just the push event` (or Push + Pull Requests)
+See [docs/AWS_SETUP_GUIDE.md](./docs/AWS_SETUP_GUIDE.md) and [terraform/README.md](./terraform/README.md) for a step-by-step beginner walkthrough covering **what each AWS service does, why DeployZen needs it, least-privilege IAM permissions, Terraform `plan`/`apply` workflow, HTTPS/ACM verification, and cost warnings**.
 
-### 11-Stage Automated CI/CD Lifecycle
-`Pipeline Created` -> `Source Checkout` -> `Dependency Installation` -> `Code Validation` -> `Automated Testing` -> `Application Build` -> `Docker Image Build` -> `Image Validation` -> `Deployment` -> `Health Check` -> `Deployment Success`
+Quick AWS safety summary:
+- Never use root AWS credentials (`:root` is rejected by `/api/aws/connect`) and never store raw AWS secret keys in PostgreSQL.
+- Use `dryRun: true` or `terraform plan` first to review billable resources (ECS Fargate tasks, ALBs, Route 53 hosted zones, NAT Gateways) before confirming (`confirmBillableCharges: true`).
+- Production deployments remain in `VerifyingHttps` until an **ISSUED** ACM TLS certificate and ALB `:443` HTTPS listener are verified.
 
 ---
 
 ## Testing Commands
 
 ```bash
-# Run Phase 2 + Phase 3 + Phase 4 automated test suites
+# Run Phase 2 + Phase 3 + Phase 4 + Phase 5 automated test suites
 npm --prefix server test
 
 # Type-check & build backend
@@ -173,5 +177,7 @@ npm run build
 - **Port Conflicts on Host**: Adjust `PORT_RANGE_START` and `PORT_RANGE_END` in `server/.env` (default `31000-39999`).
 - **Repository Clone Failures**: Ensure `git` is installed on PATH and HTTPS repositories are reachable (or set `ALLOW_LOCAL_REPOS=true` in `server/.env` for local test repos).
 - **503 Service Unavailable on `/apps/:slug`**: The project's container is stopped or failed its health check. Start or restart the container from the Project Details page.
-- **GitHub Webhook Returns 401**: Ensure `GITHUB_WEBHOOK_SECRET` (or the repository's registered webhook secret) matches the GitHub webhook secret and raw JSON request bodies are preserved before signature validation.
-- **GitHub OAuth Button Shows Configuration Warning**: Fill `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` in `server/.env` and restart the backend; alternatively use **Import Repository URL** on `/github` directly.
+- **GitHub Webhook Returns 401**: Ensure `GITHUB_WEBHOOK_SECRET` matches your GitHub webhook secret and raw JSON request bodies are preserved before signature validation.
+- **AWS Connect Rejects Root Credentials or Fails STS**: Create a scoped IAM Role (`arn:aws:iam::<account>:role/...`) or configure AWS SSO / ECS Task Role credentials; root identities are blocked.
+- **ECS Production Deployment Stuck at `VerifyingHttps`**: Request & validate a domain TLS certificate in AWS Certificate Manager until status becomes `ISSUED`, attach an ALB `:443` HTTPS listener, then run **Verify HTTPS** on `/aws`.
+- **Preventing Unexpected AWS Charges**: Always scale unused non-production ECS services to `desiredCount = 0` (`Scale to 0`) and run `terraform destroy` when finished with test environments.
