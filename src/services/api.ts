@@ -868,3 +868,399 @@ export const webhooksApi = {
     );
   },
 };
+
+export interface ApiAwsConnection {
+  id: string;
+  userId: string;
+  region: string;
+  accountIdentifier: string;
+  authMode: string;
+  roleArn: string | null;
+  externalId: string | null;
+  callerArn: string | null;
+  environment: ApiEnvScope;
+  connectionStatus: 'Connected' | 'Disconnected' | 'PermissionWarning' | 'Error';
+  validatedPermissions: {
+    verified?: boolean;
+    method?: string;
+    grantedActions?: string[];
+    missingActions?: string[];
+    warnings?: string[];
+  };
+  lastCheckedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApiCloudResource {
+  id: string;
+  projectId: string;
+  resourceType: string;
+  resourceIdentifier: string;
+  resourceArn: string | null;
+  region: string;
+  status: string;
+  estimatedMonthlyNote: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  project?: { id: string; name: string; slug: string };
+}
+
+export interface ApiCloudMetric {
+  id: string;
+  cloudDeploymentId: string;
+  metricName: string;
+  metricValue: number;
+  unit: string;
+  recordedAt: string;
+}
+
+export interface ApiCloudDeployment {
+  id: string;
+  deploymentId: string | null;
+  projectId: string;
+  imageId: string | null;
+  ecsCluster: string;
+  ecsService: string;
+  taskDefinition: string;
+  previousTaskDef: string | null;
+  targetGroupArn: string | null;
+  listenerArn: string | null;
+  certificateArn: string | null;
+  customDomain: string | null;
+  logGroupName: string | null;
+  region: string;
+  environment: ApiEnvScope;
+  deploymentStatus: string;
+  deploymentUrl: string | null;
+  httpsVerified: boolean;
+  desiredCount: number;
+  runningCount: number;
+  cpuUnits: number;
+  memoryMb: number;
+  failureReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  project?: { id: string; name: string; slug: string; framework?: string };
+  dockerImage?: {
+    id: string;
+    imageName: string;
+    imageTag: string;
+    ecrRepositoryUri?: string | null;
+    ecrDigest?: string | null;
+  } | null;
+  metrics?: ApiCloudMetric[];
+}
+
+export interface ApiAwsOverview {
+  connected: boolean;
+  sdkReachable: boolean;
+  region: string;
+  connection: ApiAwsConnection | null;
+  defaultCluster: string;
+  baseDomain: string;
+  requireBillableConfirm: boolean;
+  cli: {
+    aws: { installed: boolean; version: string | null };
+    terraform: { installed: boolean; version: string | null };
+  };
+  counts: {
+    trackedResources: number;
+    cloudDeployments: number;
+    liveClusters: number;
+    liveServices: number;
+    liveEcrRepos: number;
+  };
+  recentDeployments: ApiCloudDeployment[];
+  costWarnings: string[];
+  liveError?: string;
+}
+
+export interface ApiEcrRepository {
+  repositoryName: string;
+  repositoryArn: string;
+  repositoryUri: string;
+  registryId: string;
+  createdAt?: string;
+}
+
+export interface ApiEcrImage {
+  repositoryName: string;
+  imageTags: string[];
+  imageDigest: string;
+  imageSizeInBytes: number;
+  imagePushedAt?: string;
+}
+
+export const awsApi = {
+  status() {
+    return apiRequest<ApiAwsOverview>('/aws/status');
+  },
+  connect(payload: {
+    region?: string;
+    roleArn?: string | null;
+    externalId?: string | null;
+    environment?: ApiEnvScope;
+  }) {
+    return apiRequest<{
+      connection: ApiAwsConnection;
+      identity: { accountId: string; arn: string; userId: string; authMode: string };
+      permissions: {
+        verified: boolean;
+        method: string;
+        grantedActions: string[];
+        missingActions: string[];
+        warnings: string[];
+      };
+    }>('/aws/connect', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  disconnect() {
+    return apiRequest<{ disconnected: boolean }>('/aws/disconnect', { method: 'DELETE' });
+  },
+  listEcrRepos(region?: string) {
+    const qs = region ? `?region=${encodeURIComponent(region)}` : '';
+    return apiRequest<{ region: string; repositories: ApiEcrRepository[] }>(`/aws/ecr/repositories${qs}`);
+  },
+  createEcrRepo(payload: {
+    projectId: string;
+    repositoryName?: string;
+    region?: string;
+    confirmBillableCharges?: boolean;
+  }) {
+    return apiRequest<{ region: string; repository: ApiEcrRepository }>('/aws/ecr/repositories', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  listEcrImages(repositoryName: string, region?: string) {
+    const qs = new URLSearchParams({ repositoryName });
+    if (region) qs.set('region', region);
+    return apiRequest<{ region: string; repositoryName: string; images: ApiEcrImage[] }>(
+      `/aws/ecr/images?${qs.toString()}`
+    );
+  },
+  pushEcr(payload: {
+    projectId: string;
+    imageId?: string;
+    localImageRef?: string;
+    repositoryName?: string;
+    tag?: string;
+    region?: string;
+    confirmBillableCharges?: boolean;
+  }) {
+    return apiRequest<{ ecrImageUri: string; digest: string; repository: ApiEcrRepository }>(
+      '/aws/ecr/push',
+      { method: 'POST', body: payload }
+    );
+  },
+  listEcsOverview(cluster?: string, region?: string) {
+    const qs = new URLSearchParams();
+    if (cluster) qs.set('cluster', cluster);
+    if (region) qs.set('region', region);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      region: string;
+      clusters: Array<{
+        clusterArn: string;
+        clusterName: string;
+        status: string;
+        runningTasksCount: number;
+        pendingTasksCount: number;
+        activeServicesCount: number;
+      }>;
+      activeCluster: string;
+      services: Array<{
+        serviceArn: string;
+        serviceName: string;
+        status: string;
+        taskDefinition: string;
+        desiredCount: number;
+        runningCount: number;
+        pendingCount: number;
+      }>;
+    }>(`/aws/ecs/overview${suffix}`);
+  },
+  deployEcs(payload: {
+    projectId: string;
+    imageId?: string;
+    ecrImageUri?: string;
+    ecsCluster?: string;
+    ecsService?: string;
+    region?: string;
+    environment?: ApiEnvScope;
+    cpuUnits?: number;
+    memoryMb?: number;
+    desiredCount?: number;
+    containerPort?: number;
+    subnets?: string[];
+    securityGroups?: string[];
+    targetGroupArn?: string;
+    loadBalancerArn?: string;
+    certificateArn?: string;
+    customDomain?: string;
+    requireHttps?: boolean;
+    confirmBillableCharges?: boolean;
+    dryRun?: boolean;
+  }) {
+    return apiRequest<{
+      dryRun: boolean;
+      preflight?: {
+        ecsCluster: string;
+        ecsService: string;
+        region: string;
+        billableResources: string[];
+        costNotice: string;
+      };
+      cloudDeployment?: ApiCloudDeployment;
+      warnings?: string[];
+    }>('/aws/ecs/deploy', { method: 'POST', body: payload });
+  },
+  listDeployments(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+    return apiRequest<{ cloudDeployments: ApiCloudDeployment[]; total: number }>(
+      `/aws/deployments${qs}`
+    );
+  },
+  rollbackDeployment(id: string) {
+    return apiRequest<{ cloudDeployment: ApiCloudDeployment }>(`/aws/deployments/${id}/rollback`, {
+      method: 'POST',
+    });
+  },
+  stopDeployment(id: string) {
+    return apiRequest<{ cloudDeployment: ApiCloudDeployment }>(`/aws/deployments/${id}/stop`, {
+      method: 'POST',
+    });
+  },
+  verifyHttps(id: string) {
+    return apiRequest<{ verified: boolean; cloudDeployment: ApiCloudDeployment }>(
+      `/aws/deployments/${id}/verify-https`,
+      { method: 'POST' }
+    );
+  },
+  listAlb(region?: string) {
+    const qs = region ? `?region=${encodeURIComponent(region)}` : '';
+    return apiRequest<{
+      region: string;
+      loadBalancers: Array<{ arn: string; name: string; dnsName: string; scheme: string; state: string; vpcId: string }>;
+      targetGroups: Array<{ arn: string; name: string; port: number; protocol: string; healthCheckPath: string }>;
+      listeners: Array<{ arn: string; loadBalancerArn: string; port: number; protocol: string; certificateArns: string[] }>;
+    }>(`/aws/alb${qs}`);
+  },
+  targetHealth(targetGroupArn: string, region?: string) {
+    const qs = new URLSearchParams({ targetGroupArn });
+    if (region) qs.set('region', region);
+    return apiRequest<{
+      targetGroupArn: string;
+      healthyCount: number;
+      unhealthyCount: number;
+      drainingCount: number;
+      initialCount: number;
+      targets: Array<{ id: string; port: number; state: string; reason?: string }>;
+    }>(`/aws/alb/target-health?${qs.toString()}`);
+  },
+  listDomains(region?: string) {
+    const qs = region ? `?region=${encodeURIComponent(region)}` : '';
+    return apiRequest<{
+      region: string;
+      certificates: Array<{
+        certificateArn: string;
+        domainName: string;
+        status: string;
+        renewalEligibility: string;
+        notAfter?: string;
+        validationRecords: Array<{ name: string; type: string; value: string; validationStatus: string }>;
+      }>;
+      hostedZones: Array<{ id: string; name: string; privateZone: boolean }>;
+    }>(`/aws/domains${qs}`);
+  },
+  requestCert(payload: {
+    projectId: string;
+    domainName: string;
+    region?: string;
+    confirmBillableCharges?: boolean;
+  }) {
+    return apiRequest<{ certificate: { certificateArn: string; domainName: string; status: string } }>(
+      '/aws/domains/certificate',
+      { method: 'POST', body: payload }
+    );
+  },
+  cloudWatchLogs(params?: {
+    projectId?: string;
+    logGroup?: string;
+    filter?: string;
+    limit?: number;
+    region?: string;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set('projectId', params.projectId);
+    if (params?.logGroup) qs.set('logGroup', params.logGroup);
+    if (params?.filter) qs.set('filter', params.filter);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.region) qs.set('region', params.region);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      region: string;
+      logGroupName: string;
+      events: Array<{ timestamp: string; logStreamName: string; message: string }>;
+    }>(`/aws/monitoring/logs${suffix}`);
+  },
+  cloudWatchMetrics(cloudDeploymentId: string) {
+    return apiRequest<{
+      cloudDeploymentId: string;
+      ecsCluster: string;
+      ecsService: string;
+      metrics: {
+        cpu: Array<{ timestamp: string; average: number; maximum: number; unit: string }>;
+        memory: Array<{ timestamp: string; average: number; maximum: number; unit: string }>;
+      };
+      tasks: Array<{
+        taskArn: string;
+        lastStatus: string;
+        desiredStatus: string;
+        healthStatus: string;
+        cpu: string;
+        memory: string;
+        startedAt?: string;
+      }>;
+    }>(`/aws/monitoring/metrics/${cloudDeploymentId}`);
+  },
+  costSummary() {
+    return apiRequest<{
+      disclaimer: string;
+      budgets: {
+        accessible: boolean;
+        budgets: Array<{
+          budgetName: string;
+          limitAmount: number;
+          limitUnit: string;
+          actualSpend: number;
+          forecastedSpend: number;
+        }>;
+        note: string;
+      };
+      inventory: {
+        totalTrackedResources: number;
+        activeCloudServices: number;
+        totalRunningTasks: number;
+        idleOrStoppedDeployments: number;
+        resources: ApiCloudResource[];
+      };
+      recommendations: Array<{ severity: 'warning' | 'tip'; resource: string; action: string }>;
+      costWarnings: string[];
+    }>('/aws/costs/summary');
+  },
+  terraformOverview() {
+    return apiRequest<{
+      rootPath: string;
+      autoApplyDisabled: boolean;
+      safetyNotice: string;
+      cli: { installed: boolean; version: string | null };
+      modules: string[];
+      environments: string[];
+      validationStatus: { ran: boolean; valid: boolean; message: string };
+    }>('/aws/terraform/overview');
+  },
+};

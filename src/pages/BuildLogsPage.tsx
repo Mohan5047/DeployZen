@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
+  Cloud,
   Download,
   Play,
   RotateCcw,
@@ -12,7 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { deploymentsApi, type ApiLogEntry } from '../services/api';
+import { awsApi, deploymentsApi, type ApiLogEntry } from '../services/api';
 import type { BuildStage, LogLevel } from '../types';
 import { StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -44,6 +45,11 @@ export function BuildLogsPage() {
   const [autoScroll, setAutoScroll] = useState(true);
   const [streamedLogs, setStreamedLogs] = useState<ApiLogEntry[]>([]);
   const [streamConnected, setStreamConnected] = useState(false);
+  const [logSource, setLogSource] = useState<'engine' | 'cloudwatch'>('engine');
+  const [cwEvents, setCwEvents] = useState<Array<{ timestamp: string; logStreamName: string; message: string }>>([]);
+  const [cwLogGroup, setCwLogGroup] = useState('');
+  const [cwError, setCwError] = useState<string | null>(null);
+  const [loadingCw, setLoadingCw] = useState(false);
   const terminalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -57,6 +63,31 @@ export function BuildLogsPage() {
     () => deployments.find((d) => d.id === selectedDepId) || deployments[0],
     [deployments, selectedDepId]
   );
+
+  useEffect(() => {
+    if (logSource !== 'cloudwatch' || !activeDep?.projectId) return;
+    let active = true;
+    setLoadingCw(true);
+    setCwError(null);
+    awsApi
+      .cloudWatchLogs({ projectId: activeDep.projectId, filter: search || undefined, limit: 100 })
+      .then((res) => {
+        if (!active) return;
+        setCwLogGroup(res.logGroupName);
+        setCwEvents(res.events);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCwEvents([]);
+        setCwError(err instanceof Error ? err.message : 'Unable to query Amazon CloudWatch Logs.');
+      })
+      .finally(() => {
+        if (active) setLoadingCw(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [logSource, activeDep?.projectId, search]);
 
   // Subscribe to Server-Sent Events stream for real-time Docker build logs
   useEffect(() => {
@@ -226,6 +257,30 @@ export function BuildLogsPage() {
             ))}
           </select>
           {activeDep && <StatusBadge status={activeDep.status} />}
+          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-[#080e1d] p-1">
+            <button
+              type="button"
+              onClick={() => setLogSource('engine')}
+              className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                logSource === 'engine' ? 'bg-indigo-500/20 text-indigo-200' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Build Engine SSE
+            </button>
+            <button
+              type="button"
+              onClick={() => setLogSource('cloudwatch')}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                logSource === 'cloudwatch' ? 'bg-indigo-500/20 text-indigo-200' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Cloud className="h-3 w-3" />
+              AWS CloudWatch
+            </button>
+          </div>
+          <Link to="/aws" className="text-[11px] text-indigo-400 hover:text-indigo-300">
+            AWS Console →
+          </Link>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -342,7 +397,42 @@ export function BuildLogsPage() {
           ref={terminalRef}
           className={`h-[500px] overflow-y-auto px-4 py-3 font-mono leading-relaxed ${fontSizeClass}`}
         >
-          {filteredLogs.length === 0 ? (
+          {logSource === 'cloudwatch' ? (
+            loadingCw ? (
+              <div className="flex h-full items-center justify-center text-xs text-slate-400">
+                Fetching CloudWatch Logs from {cwLogGroup || 'AWS CloudWatch'}...
+              </div>
+            ) : cwError ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-amber-300">
+                <Cloud className="h-6 w-6 opacity-70" />
+                <p>{cwError}</p>
+                <Link to="/aws" className="text-indigo-300 underline">
+                  Configure AWS IAM Role on AWS Cloud page
+                </Link>
+              </div>
+            ) : cwEvents.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-xs text-slate-400">
+                <Cloud className="h-6 w-6 opacity-60" />
+                <p>No CloudWatch events found in {cwLogGroup || '/ecs/deployzen'} yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                {cwEvents.map((ev, idx) => (
+                  <div key={`${ev.timestamp}-${idx}`} className="flex items-start gap-3 rounded px-2 py-0.5 hover:bg-white/[0.035]">
+                    <span className="hidden shrink-0 text-slate-600 sm:inline">
+                      {new Date(ev.timestamp).toLocaleTimeString()}
+                    </span>
+                    <span className="w-28 shrink-0 truncate text-[10.5px] text-indigo-400">
+                      [{ev.logStreamName}]
+                    </span>
+                    <span className="min-w-0 flex-1 break-words whitespace-pre-wrap text-slate-300">
+                      {ev.message}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : filteredLogs.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-slate-500">
               <Terminal className="mb-3 h-7 w-7 opacity-50" />
               <p className="text-xs">No log lines match your active filters.</p>

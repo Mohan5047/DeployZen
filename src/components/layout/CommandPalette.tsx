@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   BarChart3,
+  Cloud,
   FolderKanban,
   GitBranch,
   KeyRound,
@@ -49,6 +50,7 @@ export function CommandPalette({ open, onClose, onOpenCreateProject }: CommandPa
       { id: 'nav-dep', label: 'Go to Deployments', hint: 'History', icon: Rocket, action: () => navigate('/deployments') },
       { id: 'nav-pipe', label: 'Go to CI/CD Pipelines', hint: 'Automation', icon: Workflow, action: () => navigate('/pipelines') },
       { id: 'nav-gh', label: 'Go to GitHub Integration', hint: 'Repos & OAuth', icon: GitBranch, action: () => navigate('/github') },
+      { id: 'nav-aws', label: 'Go to AWS Cloud', hint: 'ECR, ECS & CloudWatch', icon: Cloud, action: () => navigate('/aws') },
       { id: 'nav-logs', label: 'Open Build Logs', hint: 'Live terminal', icon: Terminal, action: () => navigate('/logs') },
       { id: 'nav-ana', label: 'View Analytics', hint: 'Metrics', icon: BarChart3, action: () => navigate('/analytics') },
       { id: 'nav-env', label: 'Environment Variables', hint: 'Secrets', icon: KeyRound, action: () => navigate('/env') },

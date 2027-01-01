@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import {
   Area,
@@ -16,11 +16,11 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Clock,
+  Cloud,
   FolderKanban,
   GitCommitHorizontal,
   KeyRound,
   Plus,
-  Rocket,
   RotateCcw,
   Server,
   ShieldCheck,
@@ -28,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { awsApi, type ApiAwsOverview } from '../services/api';
 import { REGIONS } from '../data/mockData';
 import { EnvBadge, FrameworkBadge, StatusBadge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -55,6 +56,11 @@ export function DashboardPage() {
   const { openCreateProject } = useOutletContext<ShellContext>();
   const navigate = useNavigate();
   const [range, setRange] = useState<'7d' | '14d'>('14d');
+  const [awsOverview, setAwsOverview] = useState<ApiAwsOverview | null>(null);
+
+  useEffect(() => {
+    awsApi.status().then(setAwsOverview).catch(() => {});
+  }, []);
 
   const stats = useMemo(() => {
     if (dashboardStats) {
@@ -473,13 +479,20 @@ export function DashboardPage() {
                 Env Vars
               </Link>
               <Link
-                to="/projects"
+                to="/aws"
                 className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#0a1120] px-3 py-2 text-xs text-slate-300 transition hover:border-slate-700 hover:text-white"
               >
-                <Rocket className="h-3.5 w-3.5 text-indigo-400" />
-                Projects
+                <Cloud className="h-3.5 w-3.5 text-indigo-400" />
+                {awsOverview?.connected ? `AWS · ${awsOverview.region}` : 'AWS Cloud'}
               </Link>
             </div>
+            {awsOverview && (
+              <div className="mt-3 rounded-xl border border-slate-800/80 bg-[#080e1d] px-3 py-2 text-[11px] text-slate-400">
+                AWS Cloud: {awsOverview.connected ? `Connected (${awsOverview.region})` : 'Not linked'} ·{' '}
+                {awsOverview.counts.liveClusters} ECS cluster(s) · {awsOverview.counts.liveEcrRepos} ECR repo(s) ·{' '}
+                {awsOverview.counts.cloudDeployments} cloud deploy(s)
+              </div>
+            )}
           </Card>
 
           <Card padding="md">

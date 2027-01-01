@@ -5,6 +5,7 @@ import { AppProvider } from './context/AppContext';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { AwsCloudPage } from './pages/AwsCloudPage';
 import { BuildLogsPage } from './pages/BuildLogsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DeploymentDetailPage } from './pages/DeploymentDetailPage';
@@ -42,6 +43,7 @@ export function App() {
                   <Route path="/pipelines" element={<PipelinesPage />} />
                   <Route path="/pipelines/:pipelineId" element={<PipelineDetailPage />} />
                   <Route path="/github" element={<GitHubPage />} />
+                  <Route path="/aws" element={<AwsCloudPage />} />
                   <Route path="/logs" element={<BuildLogsPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
                   <Route path="/env" element={<EnvVarsPage />} />

@@ -28,6 +28,7 @@ const routeTitles: Record<string, { title: string; subtitle: string }> = {
   '/deployments': { title: 'Deployments', subtitle: 'History, status & rollbacks' },
   '/pipelines': { title: 'CI/CD Pipelines', subtitle: 'Automated builds, tests & deployments' },
   '/github': { title: 'GitHub Integration', subtitle: 'OAuth, repositories & webhooks' },
+  '/aws': { title: 'AWS Cloud Infrastructure', subtitle: 'ECR, ECS Fargate, ALB, ACM & CloudWatch' },
   '/logs': { title: 'Build Logs', subtitle: 'Live terminal output & stages' },
   '/analytics': { title: 'Analytics', subtitle: 'Throughput, latency & build trends' },
   '/env': { title: 'Environment Variables', subtitle: 'Secrets & runtime configuration' },
