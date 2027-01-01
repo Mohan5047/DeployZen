@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import authRoutes from './auth.routes';
+import awsRoutes from './aws.routes';
 import containerRoutes from './container.routes';
 import dashboardRoutes from './dashboard.routes';
 import deploymentRoutes from './deployment.routes';
@@ -21,6 +22,7 @@ router.get('/health', (_req, res) => {
 });
 
 router.use('/auth', authRoutes);
+router.use('/aws', awsRoutes);
 router.use('/github', githubRoutes);
 router.use('/pipelines', pipelineRoutes);
 router.use('/webhooks', webhookRoutes);

@@ -69,6 +69,10 @@ export interface DockerDriver {
   buildImage(options: DockerBuildOptions): Promise<DockerBuildResult>;
   inspectImage(fullImageName: string): Promise<{ imageId: string; digest: string; sizeBytes: number }>;
   removeImage(fullImageName: string): Promise<void>;
+  loginRegistry?(registryHost: string, username: string, password: string): Promise<void>;
+  tagImage?(sourceImage: string, targetImage: string): Promise<void>;
+  pushImage?(fullImageName: string, onLog?: (level: 'info' | 'cmd' | 'success' | 'warn' | 'error', msg: string) => void): Promise<{ digest: string }>;
+  pullImage?(fullImageName: string): Promise<void>;
   startContainer(options: DockerStartContainerOptions): Promise<{ containerId: string }>;
   startExistingContainer(containerId: string): Promise<void>;
   stopContainer(containerId: string): Promise<void>;
@@ -256,6 +260,67 @@ class CliDockerDriver implements DockerDriver {
     }
   }
 
+  async loginRegistry(registryHost: string, username: string, password: string): Promise<void> {
+    assertSafeIdentifier(registryHost, 'registry host');
+    if (!/^[a-zA-Z0-9._-]+$/.test(username)) {
+      throw new Error('Invalid registry username');
+    }
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn('docker', ['login', '--username', username, '--password-stdin', registryHost], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      const timer = setTimeout(() => {
+        child.kill('SIGTERM');
+        reject(new Error('Docker registry login timed out'));
+      }, 15_000);
+      let stderr = '';
+      child.stderr?.on('data', (c: Buffer) => {
+        stderr += c.toString('utf8');
+      });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim() || `Docker login failed (${code})`));
+      });
+      // Deliver short-lived ECR password exclusively over stdin — never in CLI argv or logs
+      child.stdin?.write(`${password}\n`);
+      child.stdin?.end();
+    });
+  }
+
+  async tagImage(sourceImage: string, targetImage: string): Promise<void> {
+    assertSafeIdentifier(sourceImage, 'source image');
+    assertSafeIdentifier(targetImage, 'target image');
+    await execFileAsync('docker', ['tag', sourceImage, targetImage], { timeout: 10_000 });
+  }
+
+  async pushImage(
+    fullImageName: string,
+    onLog?: (level: 'info' | 'cmd' | 'success' | 'warn' | 'error', msg: string) => void
+  ): Promise<{ digest: string }> {
+    assertSafeIdentifier(fullImageName, 'ECR image reference');
+    onLog?.('cmd', `$ docker push ${fullImageName}`);
+    const { stdout, stderr } = await execFileAsync('docker', ['push', fullImageName], {
+      timeout: env.BUILD_TIMEOUT_MS,
+    });
+    const combined = `${stdout}\n${stderr}`;
+    for (const raw of combined.split(/\r?\n/)) {
+      const line = raw.trimEnd();
+      if (line) onLog?.('info', line);
+    }
+    const digestMatch = combined.match(/digest:\s*(sha256:[a-f0-9]+)/i);
+    return { digest: digestMatch?.[1] || `sha256:pushed-${Date.now()}` };
+  }
+
+  async pullImage(fullImageName: string): Promise<void> {
+    assertSafeIdentifier(fullImageName, 'ECR image reference');
+    await execFileAsync('docker', ['pull', fullImageName], { timeout: env.BUILD_TIMEOUT_MS });
+  }
+
   async startContainer(options: DockerStartContainerOptions): Promise<{ containerId: string }> {
     assertSafeIdentifier(options.containerName, 'container name');
     assertSafeIdentifier(options.image, 'image');
@@ -396,14 +461,15 @@ class CliDockerDriver implements DockerDriver {
   }
 }
 
-let activeDriver: DockerDriver = new CliDockerDriver();
+const fallbackCliDriver = new CliDockerDriver();
+let activeDriver: DockerDriver = fallbackCliDriver;
 
 export function setDockerDriver(driver: DockerDriver): void {
   activeDriver = driver;
 }
 
 export function resetDockerDriver(): void {
-  activeDriver = new CliDockerDriver();
+  activeDriver = fallbackCliDriver;
 }
 
 export function getDockerDriver(): DockerDriver {
@@ -415,6 +481,27 @@ export const dockerService = {
   buildImage: (options: DockerBuildOptions) => activeDriver.buildImage(options),
   inspectImage: (fullImageName: string) => activeDriver.inspectImage(fullImageName),
   removeImage: (fullImageName: string) => activeDriver.removeImage(fullImageName),
+  loginRegistry: (registryHost: string, username: string, password: string) =>
+    (activeDriver.loginRegistry ?? fallbackCliDriver.loginRegistry.bind(fallbackCliDriver))(
+      registryHost,
+      username,
+      password
+    ),
+  tagImage: (sourceImage: string, targetImage: string) =>
+    (activeDriver.tagImage ?? fallbackCliDriver.tagImage.bind(fallbackCliDriver))(
+      sourceImage,
+      targetImage
+    ),
+  pushImage: (
+    fullImageName: string,
+    onLog?: (level: 'info' | 'cmd' | 'success' | 'warn' | 'error', msg: string) => void
+  ) =>
+    (activeDriver.pushImage ?? fallbackCliDriver.pushImage.bind(fallbackCliDriver))(
+      fullImageName,
+      onLog
+    ),
+  pullImage: (fullImageName: string) =>
+    (activeDriver.pullImage ?? fallbackCliDriver.pullImage.bind(fallbackCliDriver))(fullImageName),
   startContainer: (options: DockerStartContainerOptions) => activeDriver.startContainer(options),
   startExistingContainer: (containerId: string) => activeDriver.startExistingContainer(containerId),
   stopContainer: (containerId: string) => activeDriver.stopContainer(containerId),

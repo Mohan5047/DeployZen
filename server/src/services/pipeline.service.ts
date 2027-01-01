@@ -3,7 +3,7 @@ import { prisma } from '../config/database';
 import { env } from '../config/env';
 import { ConflictError, NotFoundError } from '../utils/errors';
 import { logActivity } from './activity.service';
-import { generateGitHubActionsWorkflow } from './actions.service';
+import { generateAwsEcsWorkflow, generateGitHubActionsWorkflow } from './actions.service';
 import {
   cancelPipelineExecution,
   launchPipelineExecution,
@@ -402,8 +402,18 @@ export async function getPipelineWorkflowYaml(userId: string, pipelineId: string
     buildCommand: pipeline.buildCommand,
   });
 
+  const awsWorkflow = generateAwsEcsWorkflow({
+    pipelineName: pipeline.name,
+    projectId: pipeline.project.id,
+    projectSlug: pipeline.project.slug,
+    branch: pipeline.branch,
+    awsRegion: env.AWS_DEFAULT_REGION,
+  });
+
   return {
     filename: '.github/workflows/deployzen-ci.yml',
     yaml,
+    awsFilename: '.github/workflows/deployzen-aws-ecs.yml',
+    awsYaml: awsWorkflow,
   };
 }

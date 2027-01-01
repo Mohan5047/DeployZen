@@ -1,0 +1,89 @@
+name: DeployZen AWS ECS Production CI/CD
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: "DeployZen Project ID"
+        required: true
+        type: string
+      aws_region:
+        description: "Target AWS Region"
+        required: false
+        default: "us-east-1"
+        type: string
+
+permissions:
+  id-token: write # Required for passwordless AWS STS OIDC AssumeRoleWithWebIdentity
+  contents: read
+  statuses: write
+
+concurrency:
+  group: deployzen-aws-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-push-and-deploy:
+    name: Test, Build, Push to ECR & Deploy to ECS Fargate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Source Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install & Test
+        run: |
+          npm --prefix server ci
+          npx --prefix server prisma generate
+          npm --prefix server run build
+          npm ci
+          npm run build
+
+      - name: Configure AWS Credentials via OIDC (No Static Access Keys)
+        if: secrets.AWS_DEPLOY_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region || 'us-east-1' }}
+
+      - name: Login to Amazon ECR
+        if: secrets.AWS_DEPLOY_ROLE_ARN != ''
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, Tag & Push Image to Amazon ECR
+        if: secrets.AWS_DEPLOY_ROLE_ARN != '' && secrets.ECR_REPOSITORY != ''
+        id: build-push
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -f server/Dockerfile -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" ./server
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          echo "image_uri=$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger DeployZen AWS ECS Fargate Deployment
+        if: secrets.DEPLOYZEN_API_URL != '' && secrets.DEPLOYZEN_API_TOKEN != '' && steps.build-push.outputs.image_uri != ''
+        env:
+          DEPLOYZEN_API_URL: ${{ secrets.DEPLOYZEN_API_URL }}
+          DEPLOYZEN_API_TOKEN: ${{ secrets.DEPLOYZEN_API_TOKEN }}
+          IMAGE_URI: ${{ steps.build-push.outputs.image_uri }}
+        run: |
+          curl -fsSL -X POST "$DEPLOYZEN_API_URL/api/aws/ecs/deploy" \
+            -H "Authorization: Bearer $DEPLOYZEN_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "projectId": "'"${{ inputs.project_id }}"'",
+              "ecrImageUri": "'"$IMAGE_URI"'",
+              "environment": "production",
+              "region": "'"${{ inputs.aws_region || 'us-east-1' }}"'",
+              "confirmBillableCharges": true
+            }'

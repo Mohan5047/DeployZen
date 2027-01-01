@@ -14,9 +14,20 @@
     "prisma:migrate:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "prisma:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test tests/api.test.ts tests/phase3.test.ts tests/phase4.test.ts"
+    "test": "tsx --test tests/api.test.ts tests/phase3.test.ts tests/phase4.test.ts tests/phase5.test.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-acm": "^3.1200.0",
+    "@aws-sdk/client-budgets": "^3.1200.0",
+    "@aws-sdk/client-cloudwatch": "^3.1200.0",
+    "@aws-sdk/client-cloudwatch-logs": "^3.1200.0",
+    "@aws-sdk/client-ecr": "^3.1200.0",
+    "@aws-sdk/client-ecs": "^3.1200.0",
+    "@aws-sdk/client-elastic-load-balancing-v2": "^3.1200.0",
+    "@aws-sdk/client-iam": "^3.1200.0",
+    "@aws-sdk/client-route-53": "^3.1200.0",
+    "@aws-sdk/client-sts": "^3.1200.0",
+    "@aws-sdk/credential-providers": "^3.1200.0",
     "@prisma/client": "^6.4.1",
     "bcrypt": "^5.1.1",
     "cookie-parser": "^1.4.7",
